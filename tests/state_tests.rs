@@ -1,0 +1,109 @@
+//! State and settings unit tests.
+
+use oxendock::state::{AppState, EngineStatus, Page, Settings};
+use oxendock::system::disk::format_bytes;
+
+#[test]
+fn settings_defaults() {
+    let settings = Settings::default();
+    assert_eq!(settings.theme, oxendock::state::settings::Theme::Dark);
+    assert_eq!(settings.system_refresh_ms, 5000);
+    assert_eq!(settings.version, env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn page_order_and_titles() {
+    let pages = Page::all();
+    assert_eq!(pages.len(), 6);
+    assert_eq!(pages[0], Page::Dashboard);
+    assert_eq!(pages[0].title(), "Dashboard");
+    assert_eq!(pages[1].title(), "Containers");
+    assert_eq!(pages[2].title(), "Local Images");
+    assert_eq!(pages[3].title(), "Cloud Hub");
+    assert_eq!(pages[4].title(), "Volumes");
+    assert_eq!(pages[5].title(), "Settings");
+    assert_eq!(Page::Dashboard.index(), 0);
+    assert_eq!(Page::Settings.index(), 5);
+}
+
+#[test]
+fn default_app_state_is_dashboard() {
+    let settings = Settings::default();
+    let state = AppState::new(settings);
+    assert_eq!(state.page, Page::Dashboard);
+    assert!(matches!(state.engine_status, EngineStatus::NotConfigured));
+    assert!(!state.disk_info.available);
+}
+
+#[test]
+fn setting_page_changes_navigation() {
+    let settings = Settings::default();
+    let mut state = AppState::new(settings);
+    assert_eq!(state.page, Page::Dashboard);
+    state.set_page(Page::Containers);
+    assert_eq!(state.page, Page::Containers);
+    state.set_page(Page::Settings);
+    assert_eq!(state.page, Page::Settings);
+}
+
+#[test]
+fn storage_percentage_calculation() {
+    // Empty disk: 0% to avoid division by zero.
+    let empty = oxendock::state::app_state::DiskInfo {
+        name: "C:".into(),
+        total_bytes: 0,
+        free_bytes: 0,
+        used_bytes: 0,
+        available: true,
+    };
+    assert_eq!(empty.usage_percent(), 0.0);
+
+    // Half full: 50%.
+    let half = oxendock::state::app_state::DiskInfo {
+        name: "C:".into(),
+        total_bytes: 200,
+        free_bytes: 100,
+        used_bytes: 100,
+        available: true,
+    };
+    assert!((half.usage_percent() - 50.0).abs() < f64::EPSILON);
+
+    // Full: 100%.
+    let full = oxendock::state::app_state::DiskInfo {
+        name: "C:".into(),
+        total_bytes: 100,
+        free_bytes: 0,
+        used_bytes: 100,
+        available: true,
+    };
+    assert!((full.usage_percent() - 100.0).abs() < f64::EPSILON);
+
+    // Used cannot exceed total in practice; clamp guards against it.
+    let over = oxendock::state::app_state::DiskInfo {
+        name: "C:".into(),
+        total_bytes: 100,
+        free_bytes: 0,
+        used_bytes: 1000,
+        available: true,
+    };
+    assert!((over.usage_percent() - 100.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn format_bytes_human_readable() {
+    assert_eq!(format_bytes(0), "0 B");
+    assert_eq!(format_bytes(1024), "1.00 KB");
+    assert!(format_bytes(1024 * 1024).contains("MB"));
+    assert!(format_bytes(1024 * 1024 * 1024).contains("GB"));
+    assert!(format_bytes(1024u64.pow(4)).contains("TB"));
+}
+
+#[test]
+fn engine_status_labels() {
+    assert_eq!(EngineStatus::NotConfigured.label(), "Not configured");
+    assert_eq!(EngineStatus::Connected.label(), "Connected");
+    assert_eq!(
+        EngineStatus::Disconnected("timeout".into()).label(),
+        "Disconnected"
+    );
+}
