@@ -14,12 +14,14 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          clean: true
-          persist-credentials: false
+      - name: Checkout repository
+        shell: pwsh
+        run: |
+          git init
+          git remote remove origin 2>$null
+          git remote add origin https://github.com/repo-tech/oxendock.git
+          git fetch --depth=1 origin main
+          git reset --hard origin/main
 
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
