@@ -43,7 +43,7 @@ jobs:
         run: cargo check
 
       - name: Run tests
-        run: cargo test
+        run: cargo test --workspace -- --nocapture
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
@@ -67,10 +67,10 @@ jobs:
       - name: Checkout repository
         shell: bash
         run: |
-          git init
-          git remote add origin https://github.com/repo-tech/oxendock.git
-          git fetch --depth=1 origin main
-          git reset --hard origin/main
+          curl -L "https://github.com/repo-tech/oxendock/archive/refs/heads/main.tar.gz" -o "$RUNNER_TEMP/oxendock-main.tar.gz"
+          mkdir -p "$RUNNER_TEMP/oxendock-main"
+          tar -xzf "$RUNNER_TEMP/oxendock-main.tar.gz" -C "$RUNNER_TEMP/oxendock-main" --strip-components=1
+          cp -a "$RUNNER_TEMP/oxendock-main/." "$GITHUB_WORKSPACE/"
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
