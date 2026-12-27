@@ -24,6 +24,20 @@ const COMMAND_CHANNEL_CAP: usize = 32;
 #[allow(dead_code)]
 const EVENT_CHANNEL_CAP: usize = 32;
 
+fn friendly_docker_error(detail: &str) -> String {
+    let lower = detail.to_lowercase();
+    if lower.contains("hyper legacy") || lower.contains("connect") && lower.contains("pipe") {
+        "Docker Engine is unavailable. Start Docker Desktop, then retry.".to_string()
+    } else if lower.contains("permission denied") || lower.contains("access is denied") {
+        "Docker Engine denied access. Check Docker Desktop access and Windows permissions."
+            .to_string()
+    } else if lower.contains("no such host") || lower.contains("connection refused") {
+        "Docker Engine is not reachable at the configured address.".to_string()
+    } else {
+        detail.to_string()
+    }
+}
+
 /// The application background runtime.
 ///
 /// Holds one Tokio runtime plus the command sender (handed to the UI) and
@@ -105,34 +119,89 @@ impl Runtime {
                                     docker = Some(service);
                                 }
                                 Err(error) => {
-                                    let message = error.to_string();
+                                    let message = friendly_docker_error(&error.to_string());
                                     let _ = event_tx.send(Event::OperationFailed(message.clone()));
                                     let _ = event_tx
                                         .send(Event::from(EngineStatus::Disconnected(message)));
                                 }
                             },
                             Err(error) => {
-                                let message = error.to_string();
+                                let message = friendly_docker_error(&error.to_string());
                                 let _ = event_tx.send(Event::OperationFailed(message.clone()));
                                 let _ =
                                     event_tx.send(Event::from(EngineStatus::Disconnected(message)));
                             }
                         }
                     }
+                    Command::StartDockerDesktop => {
+                        #[cfg(windows)]
+                        {
+                            let candidate = r"C:\Program Files\Docker\Docker\Docker Desktop.exe";
+                            if std::path::Path::new(candidate).is_file()
+                                && std::process::Command::new(candidate).spawn().is_ok()
+                            {
+                                let _ = event_tx.send(Event::OperationFailed(
+                                    "Docker Desktop is starting. Retry in a few seconds.".into(),
+                                ));
+                            } else {
+                                let _ = event_tx.send(Event::OperationFailed(
+                                    "Docker Desktop is not installed or was found in an unexpected location.".into(),
+                                ));
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = event_tx.send(Event::OperationFailed(
+                                "Docker Desktop startup is available only on Windows.".into(),
+                            ));
+                        }
+                    }
+                    Command::InstallDockerDesktop => {
+                        #[cfg(windows)]
+                        {
+                            let result = std::process::Command::new("winget")
+                                .args([
+                                    "install",
+                                    "--exact",
+                                    "--id",
+                                    "Docker.DockerDesktop",
+                                    "--accept-package-agreements",
+                                    "--accept-source-agreements",
+                                ])
+                                .spawn();
+                            match result {
+                                Ok(_) => {
+                                    let _ = event_tx.send(Event::OperationFailed(
+                                        "Docker Desktop installation started. Complete the installer, restart Docker Desktop, then retry."
+                                            .into(),
+                                    ));
+                                }
+                                Err(error) => {
+                                    let _ = event_tx.send(Event::OperationFailed(format!(
+                                        "Could not start Docker Desktop installation: {error}"
+                                    )));
+                                }
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = event_tx.send(Event::OperationFailed(
+                                "Docker Desktop installation is available only on Windows."
+                                    .into(),
+                            ));
+                        }
+                    }
                     Command::RefreshSystemInformation => {
-                        let _ = event_tx.send(Event::from(EngineStatus::Connecting));
                         // Gather disk info off the async thread pool (blocking sysinfo call).
                         let result = tokio::task::spawn_blocking(gather_disk_info).await;
                         match result {
                             Ok(Some(disk)) => {
                                 let _ = event_tx.send(Event::from(disk));
-                                let _ = event_tx.send(Event::from(EngineStatus::NotConfigured));
                             }
                             Ok(None) => {
                                 let _ = event_tx.send(Event::OperationFailed(
                                     "no host disk information available".into(),
                                 ));
-                                let _ = event_tx.send(Event::from(EngineStatus::NotConfigured));
                             }
                             Err(err) => {
                                 let _ = event_tx.send(Event::OperationFailed(format!(

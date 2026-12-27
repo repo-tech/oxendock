@@ -15,6 +15,7 @@ pub fn render_containers(
 
     ui.horizontal(|ui| {
         if ui.button("Refresh").clicked() {
+            state.containers_loading = true;
             let _ = command_tx.send(Command::ConnectDocker);
             let _ = command_tx.send(Command::ListContainers);
         }
@@ -28,7 +29,31 @@ pub fn render_containers(
     });
 
     if let Some(error) = &state.operation_error {
-        ui.colored_label(theme::error_color(), error);
+        if matches!(state.engine_status, EngineStatus::Disconnected(_)) {
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgb(48, 38, 38))
+                .inner_margin(14.0)
+                .rounding(8.0)
+                .show(ui, |ui| {
+                    ui.strong("Docker Engine is not connected");
+                    ui.label(error);
+                    ui.horizontal(|ui| {
+                        if ui.button("Start Docker Desktop").clicked() {
+                            let _ = command_tx.send(Command::StartDockerDesktop);
+                        }
+                        if ui.button("Install Docker Desktop").clicked() {
+                            let _ = command_tx.send(Command::InstallDockerDesktop);
+                        }
+                        if ui.button("Retry connection").clicked() {
+                            state.containers_loading = true;
+                            let _ = command_tx.send(Command::ConnectDocker);
+                            let _ = command_tx.send(Command::ListContainers);
+                        }
+                    });
+                });
+        } else {
+            ui.colored_label(theme::error_color(), error);
+        }
     }
 
     if state.containers_loading {

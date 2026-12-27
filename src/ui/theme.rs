@@ -18,15 +18,15 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
     };
 
     // Refinements for a polished, consistent desktop look.
-    visuals.window_fill = egui::Color32::from_rgb(22, 24, 28);
-    visuals.panel_fill = egui::Color32::from_rgb(28, 31, 36);
+    visuals.window_fill = egui::Color32::from_rgb(18, 20, 25);
+    visuals.panel_fill = egui::Color32::from_rgb(24, 27, 33);
     visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 65, 72));
     visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(33, 36, 42);
     visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(43, 47, 54);
     visuals.widgets.active.bg_fill = egui::Color32::from_rgb(63, 70, 80);
     visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(75, 85, 98);
     visuals.widgets.open.bg_fill = egui::Color32::from_rgb(55, 62, 70);
-    visuals.selection.bg_fill = egui::Color32::from_rgb(63, 95, 150);
+    visuals.selection.bg_fill = egui::Color32::from_rgb(71, 99, 220);
     visuals.faint_bg_color = egui::Color32::from_rgb(38, 42, 49);
     visuals.extreme_bg_color = egui::Color32::from_rgb(18, 20, 24);
     visuals.code_bg_color = egui::Color32::from_rgb(33, 36, 42);

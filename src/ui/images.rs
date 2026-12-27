@@ -15,6 +15,7 @@ pub fn render_images(
 
     ui.horizontal(|ui| {
         if ui.button("Refresh").clicked() {
+            state.images_loading = true;
             let _ = command_tx.send(Command::ListImages);
         }
         ui.label(egui::RichText::new("Images returned by Docker").color(theme::muted_fg()));

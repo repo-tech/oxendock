@@ -23,6 +23,11 @@ impl DockerService {
     pub fn connect() -> anyhow::Result<Self> {
         let mut attempts: Vec<ConnectionConfig> = Vec::new();
 
+        #[cfg(windows)]
+        if let Ok(client) = Docker::connect_with_named_pipe_defaults() {
+            return Ok(Self { client });
+        }
+
         if let Ok(host) = std::env::var("DOCKER_HOST") {
             if let Some(path) = host.strip_prefix("npipe://") {
                 attempts.push(ConnectionConfig {
@@ -52,6 +57,16 @@ impl DockerService {
 
         #[cfg(windows)]
         attempts.push(ConnectionConfig::default());
+        #[cfg(windows)]
+        attempts.push(ConnectionConfig {
+            kind: EngineKind::Docker,
+            transport: Transport::NamedPipe(r"npipe:////./pipe/dockerDesktopLinuxEngine".into()),
+        });
+        #[cfg(windows)]
+        attempts.push(ConnectionConfig {
+            kind: EngineKind::Docker,
+            transport: Transport::NamedPipe(r"npipe:////./pipe/docker_engine".into()),
+        });
         #[cfg(unix)]
         attempts.push(ConnectionConfig {
             kind: EngineKind::Docker,

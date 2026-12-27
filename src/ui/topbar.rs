@@ -84,9 +84,8 @@ fn engine_status_row(status: &crate::state::app_state::EngineStatus) -> (egui::C
         crate::state::app_state::EngineStatus::Degraded => {
             (theme::warn_color(), status.label().to_string())
         }
-        crate::state::app_state::EngineStatus::Disconnected(reason) => (
-            theme::error_color(),
-            format!("{} ({})", status.label(), reason),
-        ),
+        crate::state::app_state::EngineStatus::Disconnected(_) => {
+            (theme::error_color(), status.label().to_string())
+        }
     }
 }

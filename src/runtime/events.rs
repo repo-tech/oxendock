@@ -11,6 +11,8 @@ pub enum Command {
     /// Refresh host system information (disk, etc.).
     RefreshSystemInformation,
     ConnectDocker,
+    StartDockerDesktop,
+    InstallDockerDesktop,
     /// Request a graceful shutdown of the background runtime.
     Shutdown,
     /// Docker-related commands

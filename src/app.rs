@@ -37,6 +37,9 @@ impl OxenDockApp {
         // Kick off an initial asynchronous system information refresh.
         let _ = self.command_tx.send(Command::RefreshSystemInformation);
         let _ = self.command_tx.send(Command::ConnectDocker);
+        self.state.containers_loading = true;
+        self.state.images_loading = true;
+        self.state.networks_loading = true;
         let _ = self.command_tx.send(Command::ListContainers);
         let _ = self.command_tx.send(Command::ListImages);
         let _ = self.command_tx.send(Command::ListNetworks);
