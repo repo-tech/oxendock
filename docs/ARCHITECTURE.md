@@ -6,11 +6,11 @@ OxenDock is currently a native Windows desktop application that manages an exist
 Docker Engine through the Docker API. It is not a Docker Engine replacement and does
 not yet implement an independent container runtime.
 
-Version: `0.1.0`  
-Platform: Windows 10/11  
-Desktop: egui 0.29 / eframe 0.29  
-Runtime: Tokio 1  
-Docker client: Bollard 0.22  
+Version: `0.1.0`
+Platform: Windows 10/11
+Desktop: egui 0.29 / eframe 0.29
+Runtime: Tokio 1
+Docker client: Bollard 0.22
 Host metrics: sysinfo 0.33
 
 ## Verified Status
