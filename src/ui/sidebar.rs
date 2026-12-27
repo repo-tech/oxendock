@@ -1,12 +1,10 @@
-//! Persistent left sidebar navigation.
+//! Persistent workspace navigation.
 
-use crate::state::app_state::{AppState, Page};
+use crate::runtime::events::Command;
+use crate::state::app_state::{AppState, EngineStatus, Page};
 use crate::ui::theme;
 use tokio::sync::mpsc;
 
-use crate::runtime::events::Command;
-
-/// Render the sidebar and return the page the user selected (if any).
 pub fn render_sidebar(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -14,82 +12,124 @@ pub fn render_sidebar(
 ) -> Option<Page> {
     let mut selected = None;
 
-    ui.vertical(|ui| {
-        ui.add_space(8.0);
-
-        // Brand header.
-        egui::Frame::none()
-            .inner_margin(egui::Margin::same(12.0))
-            .fill(egui::Color32::from_rgb(22, 24, 28))
-            .show(ui, |ui| {
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.add_space(4.0);
-                    draw_brand_mark(ui, 48.0);
+    egui::Frame::none()
+        .fill(theme::panel_color())
+        .inner_margin(egui::Margin::symmetric(10.0, 12.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                draw_brand_mark(ui, 36.0);
+                ui.vertical(|ui| {
                     ui.label(
                         egui::RichText::new("OXENDOCK")
                             .strong()
-                            .small()
-                            .color(theme::accent_color()),
+                            .size(14.0)
+                            .color(theme::text_color()),
                     );
                     ui.label(
-                        egui::RichText::new("Native Power. Minimal Footprint.")
+                        egui::RichText::new("Workspace")
                             .small()
                             .color(theme::muted_fg()),
                     );
-                    ui.add_space(8.0);
                 });
             });
 
-        ui.add_space(6.0);
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new("WORKSPACE")
+                    .small()
+                    .strong()
+                    .color(theme::muted_fg()),
+            );
+            ui.add_space(5.0);
 
-        egui::ScrollArea::vertical()
-            .id_salt("sidebar-scroll")
-            .show(ui, |ui| {
-                for page in Page::all() {
-                    let is_selected = state.page == page;
-                    let icon = page_icon(page);
+            egui::ScrollArea::vertical()
+                .id_salt("sidebar-scroll")
+                .show(ui, |ui| {
+                    for page in Page::all() {
+                        let active = state.page == page;
+                        let response = ui
+                            .add_sized(
+                                [ui.available_width(), 38.0],
+                                egui::Button::new(
+                                    egui::RichText::new(format!(
+                                        "{}  {}",
+                                        page_icon(page),
+                                        page.title()
+                                    ))
+                                    .size(14.0)
+                                    .color(if active {
+                                        theme::text_color()
+                                    } else {
+                                        theme::muted_fg()
+                                    }),
+                                )
+                                .fill(if active {
+                                    theme::accent_color().gamma_multiply(0.20)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .rounding(egui::Rounding::same(8.0))
+                                .stroke(if active {
+                                    egui::Stroke::new(
+                                        1.0_f32,
+                                        theme::accent_color().gamma_multiply(0.35),
+                                    )
+                                } else {
+                                    egui::Stroke::NONE
+                                }),
+                            )
+                            .on_hover_text(page.title());
 
-                    let response = ui
-                        .selectable_label(
-                            is_selected,
-                            egui::RichText::new(format!("{}  {}", icon, page.title())).size(14.0),
-                        )
-                        .on_hover_text(page.title());
-
-                    if is_selected {
-                        // Paint an accent strip so the active page is obvious.
-                        let rect = response.rect;
-                        ui.painter().rect_filled(
-                            rect.shrink(0.0),
-                            0.0,
-                            theme::accent_color().linear_multiply(0.10),
-                        );
-                        ui.painter().line_segment(
-                            [rect.left_top(), rect.right_top()],
-                            egui::Stroke::new(2.0_f32, theme::accent_color()),
-                        );
+                        if response.clicked() {
+                            selected = Some(page);
+                        }
                     }
+                });
 
-                    if response.clicked() {
-                        selected = Some(page);
-                    }
-                }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                ui.add_space(8.0);
+                let (color, label) = match &state.engine_status {
+                    EngineStatus::Connected => (theme::ok_color(), "Docker connected"),
+                    EngineStatus::Connecting => (theme::warn_color(), "Connecting"),
+                    EngineStatus::Disconnected(_) => (theme::error_color(), "Docker offline"),
+                    EngineStatus::Degraded => (theme::warn_color(), "Engine degraded"),
+                    EngineStatus::NotConfigured => (theme::muted_fg(), "Engine idle"),
+                };
+                egui::Frame::none()
+                    .fill(theme::surface_color())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_color()))
+                    .rounding(egui::Rounding::same(8.0))
+                    .inner_margin(egui::Margin::symmetric(9.0, 7.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.painter().circle_filled(
+                                ui.cursor().min + egui::vec2(5.0, 9.0),
+                                4.0,
+                                color,
+                            );
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new(label)
+                                    .small()
+                                    .strong()
+                                    .color(theme::text_color()),
+                            );
+                        });
+                    });
             });
-    });
+        });
 
     selected
 }
 
-/// Small monochrome icon prefix for each navigation entry (drawn as text so no
-/// image dependency is needed).
 fn page_icon(page: Page) -> &'static str {
     match page {
-        Page::Dashboard => "\u{1f4ca}",   // 📊
-        Page::Containers => "\u{1f9f9}",  // 🧿 (shipping container-ish)
-        Page::LocalImages => "\u{1f4c2}", // 💂 no... use picture
-        Page::CloudHub => "\u{1f310}",    // 🌐
-        Page::Volumes => "\u{1f4bd}",     // 💾
-        Page::Settings => "\u{2699}",     // ⚙
+        Page::Dashboard => "◫",
+        Page::Containers => "▣",
+        Page::LocalImages => "▤",
+        Page::CloudHub => "◎",
+        Page::Volumes => "◉",
+        Page::Settings => "⚙",
     }
 }
 
@@ -98,12 +138,9 @@ fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
     let painter = ui.painter();
     painter.rect_filled(
         rect,
-        egui::Rounding::same(size * 0.22),
+        egui::Rounding::same(9.0),
         egui::Color32::from_rgb(21, 25, 35),
     );
-    let accent = egui::Color32::from_rgb(108, 123, 255);
-    let light = egui::Color32::from_rgb(157, 167, 255);
-    let green = egui::Color32::from_rgb(97, 208, 149);
     let s = size / 128.0;
     painter.rect_filled(
         egui::Rect::from_min_size(
@@ -111,7 +148,7 @@ fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
             egui::vec2(72.0 * s, 14.0 * s),
         ),
         0.0,
-        accent,
+        theme::accent_color(),
     );
     painter.rect_filled(
         egui::Rect::from_min_size(
@@ -119,7 +156,7 @@ fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
             egui::vec2(14.0 * s, 66.0 * s),
         ),
         0.0,
-        accent,
+        theme::accent_color(),
     );
     painter.rect_filled(
         egui::Rect::from_min_size(
@@ -127,7 +164,7 @@ fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
             egui::vec2(48.0 * s, 46.0 * s),
         ),
         0.0,
-        light,
+        egui::Color32::from_rgb(157, 167, 255),
     );
     painter.rect_filled(
         egui::Rect::from_min_size(
@@ -143,6 +180,6 @@ fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
             egui::vec2(14.0 * s, 14.0 * s),
         ),
         0.0,
-        green,
+        theme::ok_color(),
     );
 }

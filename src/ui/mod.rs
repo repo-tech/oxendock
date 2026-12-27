@@ -4,6 +4,7 @@
 //! performs blocking backend work.
 
 pub mod cloud_hub;
+pub mod components;
 pub mod containers;
 pub mod dashboard;
 pub mod images;

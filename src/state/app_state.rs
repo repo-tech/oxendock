@@ -126,6 +126,9 @@ pub struct AppState {
     pub network_container: String,
     pub daemon_status: crate::daemon::DaemonStatus,
     pub daemon_info: Option<serde_json::Value>,
+    pub container_search: String,
+    pub image_search: String,
+    pub cloud_search: String,
 }
 
 impl AppState {
@@ -151,6 +154,9 @@ impl AppState {
             network_container: String::new(),
             daemon_status: crate::daemon::DaemonStatus::Disconnected,
             daemon_info: None,
+            container_search: String::new(),
+            image_search: String::new(),
+            cloud_search: String::new(),
         }
     }
 

@@ -67,7 +67,7 @@ impl eframe::App for OxenDockApp {
         // Left sidebar navigation.
         let selected_page = egui::SidePanel::left("oxendock_sidebar")
             .resizable(false)
-            .default_width(220.0)
+            .default_width(208.0)
             .show(ctx, |ui| {
                 ui::sidebar::render_sidebar(ui, &self.state, &self.command_tx)
             })
@@ -80,7 +80,11 @@ impl eframe::App for OxenDockApp {
 
         // Central content area for the currently selected page.
         egui::CentralPanel::default().show(ctx, |ui| {
-            self.render_current_page(ui);
+            egui::Frame::none()
+                .inner_margin(egui::Margin::symmetric(18.0, 14.0))
+                .show(ui, |ui| {
+                    self.render_current_page(ui);
+                });
         });
     }
 }
@@ -171,6 +175,10 @@ impl OxenDockApp {
             self.state.set_system_refreshing(true);
             let _ = self.command_tx.send(Command::RefreshSystemInformation);
             let _ = self.command_tx.send(Command::RefreshDaemon);
+            let _ = self.command_tx.send(Command::ConnectDocker);
+            let _ = self.command_tx.send(Command::ListContainers);
+            let _ = self.command_tx.send(Command::ListImages);
+            let _ = self.command_tx.send(Command::ListNetworks);
             self.last_system_refresh = Some(Instant::now());
             ctx.request_repaint();
         }
@@ -184,7 +192,7 @@ impl OxenDockApp {
                 ui::containers::render_containers(ui, &mut self.state, &self.command_tx)
             }
             Page::LocalImages => ui::images::render_images(ui, &mut self.state, &self.command_tx),
-            Page::CloudHub => ui::cloud_hub::render_cloud_hub(ui, &self.state),
+            Page::CloudHub => ui::cloud_hub::render_cloud_hub(ui, &mut self.state),
             Page::Volumes => ui::volumes::render_volumes(ui),
             Page::Settings => ui::settings::render_settings(ui, &mut self.state, &self.command_tx),
         }

@@ -1,7 +1,8 @@
-//! Live Docker image management.
+//! Local Docker image management.
 
 use crate::runtime::Command;
 use crate::state::app_state::AppState;
+use crate::ui::components::{empty_state, page_header, status_badge, surface};
 use crate::ui::theme;
 use tokio::sync::mpsc;
 
@@ -10,71 +11,176 @@ pub fn render_images(
     state: &mut AppState,
     command_tx: &mpsc::UnboundedSender<Command>,
 ) {
-    ui.heading("Local Images");
-    ui.add_space(8.0);
+    page_header(
+        ui,
+        "Local Images",
+        "Inventory, pull, and inspect Docker images",
+    );
 
-    ui.horizontal(|ui| {
-        if ui.button("Refresh").clicked() {
-            state.images_loading = true;
-            let _ = command_tx.send(Command::ListImages);
-        }
-        ui.label(egui::RichText::new("Images returned by Docker").color(theme::muted_fg()));
+    surface(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.image_search)
+                    .desired_width(260.0)
+                    .hint_text("Search repositories or tags"),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Refresh").clicked() {
+                    state.images_loading = true;
+                    let _ = command_tx.send(Command::ListImages);
+                }
+                status_badge(
+                    ui,
+                    &format!("{} IMAGES", state.images.len()),
+                    theme::accent_color(),
+                );
+            });
+        });
     });
 
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.label("Repository");
-        ui.text_edit_singleline(&mut state.pull_repository);
-        ui.label("Tag");
-        ui.text_edit_singleline(&mut state.pull_tag);
-        if ui.button("Pull").clicked() {
-            state.pull_progress.clear();
-            let _ = command_tx.send(Command::PullImage(
-                state.pull_repository.clone(),
-                state.pull_tag.clone(),
-            ));
-        }
+    ui.add_space(10.0);
+
+    surface(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Pull image").strong());
+            ui.add(
+                egui::TextEdit::singleline(&mut state.pull_repository)
+                    .desired_width(220.0)
+                    .hint_text("Repository"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut state.pull_tag)
+                    .desired_width(100.0)
+                    .hint_text("Tag"),
+            );
+            if ui.button("Pull").clicked() && !state.pull_repository.trim().is_empty() {
+                state.pull_progress.clear();
+                let _ = command_tx.send(Command::PullImage(
+                    state.pull_repository.trim().to_string(),
+                    state.pull_tag.trim().to_string(),
+                ));
+            }
+        });
     });
 
     if let Some(error) = &state.operation_error {
-        ui.colored_label(theme::error_color(), error);
+        ui.add_space(10.0);
+        surface(ui, |ui| {
+            ui.label(
+                egui::RichText::new(error)
+                    .small()
+                    .color(theme::error_color()),
+            );
+        });
     }
 
     if state.images_loading {
-        ui.spinner();
+        ui.add_space(10.0);
+        surface(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Loading local images...");
+            });
+        });
     }
 
-    egui::Grid::new("image-table")
-        .num_columns(4)
-        .spacing([12.0, 8.0])
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new("Repository").strong());
-            ui.label(egui::RichText::new("Image ID").strong());
-            ui.label(egui::RichText::new("Size").strong());
-            ui.label(egui::RichText::new("Created").strong());
-            ui.end_row();
+    ui.add_space(10.0);
 
-            for image in &state.images {
-                let repositories = image
+    let query = state.image_search.to_lowercase();
+    let filtered: Vec<_> = state
+        .images
+        .iter()
+        .filter(|image| {
+            if query.is_empty() {
+                true
+            } else {
+                image
                     .repo_tags
-                    .first()
-                    .map(|tag| tag.as_str())
-                    .unwrap_or("(untagged)");
-                ui.label(repositories);
-                ui.label(image.id.as_str());
-                ui.label(format_bytes(image.size));
-                ui.label(image.created.to_string());
-                ui.end_row();
+                    .iter()
+                    .any(|tag| tag.to_lowercase().contains(&query))
+                    || image.id.to_lowercase().contains(&query)
             }
+        })
+        .collect();
+
+    if filtered.is_empty() {
+        let mut refresh_clicked = false;
+        empty_state(
+            ui,
+            if state.image_search.is_empty() {
+                "No local images"
+            } else {
+                "No matches"
+            },
+            if state.image_search.is_empty() {
+                "Pull an image or refresh the Docker image inventory."
+            } else {
+                "No image repositories or tags match the current search."
+            },
+            Some("Refresh"),
+            &mut refresh_clicked,
+        );
+        if refresh_clicked {
+            state.images_loading = true;
+            let _ = command_tx.send(Command::ListImages);
+        }
+    } else {
+        surface(ui, |ui| {
+            egui::Grid::new("local-image-list")
+                .num_columns(5)
+                .spacing([12.0, 8.0])
+                .min_col_width(90.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("Repository").strong().small());
+                    ui.label(egui::RichText::new("Tag").strong().small());
+                    ui.label(egui::RichText::new("Image ID").strong().small());
+                    ui.label(egui::RichText::new("Size").strong().small());
+                    ui.label(egui::RichText::new("Created").strong().small());
+                    ui.end_row();
+
+                    for image in filtered {
+                        let repo_tag = image
+                            .repo_tags
+                            .first()
+                            .map(|value| value.as_str())
+                            .unwrap_or("(untagged)");
+                        let (repository, tag) =
+                            repo_tag.rsplit_once(':').unwrap_or((repo_tag, "latest"));
+                        ui.label(repository);
+                        ui.label(tag);
+                        ui.label(short_id(&image.id));
+                        ui.label(format_bytes(image.size));
+                        ui.label(image.created.to_string());
+                        ui.end_row();
+                        ui.separator();
+                        ui.end_row();
+                    }
+                });
         });
+    }
 
     if !state.pull_progress.is_empty() {
-        ui.add_space(12.0);
-        ui.collapsing("Pull progress", |ui| {
-            for line in &state.pull_progress {
-                ui.label(line);
-            }
+        ui.add_space(10.0);
+        surface(ui, |ui| {
+            ui.collapsing("Pull activity", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        for line in &state.pull_progress {
+                            ui.label(egui::RichText::new(line).monospace().small());
+                        }
+                    });
+            });
         });
+    }
+}
+
+fn short_id(id: &str) -> String {
+    let id = id.trim_start_matches("sha256:");
+    if id.len() > 12 {
+        id[..12].to_string()
+    } else {
+        id.to_string()
     }
 }
 

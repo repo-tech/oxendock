@@ -36,6 +36,13 @@
 
 ## [Unreleased]
 
+### Changed
+- Redesigned the native egui interface with compact professional navigation and status surfaces
+- Added live search and filtering for containers and images
+- Improved overview metrics, Docker/daemon status cards, storage display, and empty states
+- Reworked Cloud Hub, Volumes, Settings, and page headers for consistent industrial UI density
+
+
 ### Added
 - Independent `oxendockd` daemon executable
 - Versioned named-pipe and Unix socket IPC protocol

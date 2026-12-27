@@ -1,102 +1,77 @@
-//! Top information bar.
-//!
-//! Shows OxenDock identity, engine connection status, and real host disk
-//! information. All disk figures come from sysinfo; nothing is hardcoded.
+//! Compact top navigation and live status bar.
 
-use crate::state::app_state::AppState;
+use crate::state::app_state::{AppState, EngineStatus};
 use crate::system::disk::format_bytes;
+use crate::ui::components::status_badge;
 use crate::ui::theme;
 
 pub fn render_topbar(ui: &mut egui::Ui, state: &AppState) {
-    ui.columns(4, |columns| {
-        // Column 0: identity.
-        columns[0].vertical_centered(|ui| {
-            ui.heading(egui::RichText::new("OXENDOCK").strong());
-            ui.label(
-                egui::RichText::new("Native Power. Minimal Footprint.")
-                    .small()
-                    .color(theme::muted_fg()),
-            );
-        });
+    egui::Frame::none()
+        .fill(theme::surface_color())
+        .stroke(egui::Stroke::new(1.0_f32, theme::border_color()))
+        .inner_margin(egui::Margin::symmetric(16.0, 9.0))
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("OXENDOCK")
+                            .strong()
+                            .size(16.0)
+                            .color(theme::text_color()),
+                    );
+                    ui.label(
+                        egui::RichText::new("Native container workspace")
+                            .small()
+                            .color(theme::muted_fg()),
+                    );
+                });
 
-        // Column 1: engine status.
-        columns[1].vertical_centered(|ui| {
-            ui.label(
-                egui::RichText::new("Engine")
-                    .small()
-                    .color(theme::muted_fg()),
-            );
-            let (color, label) = engine_status_row(&state.engine_status);
-            ui.label(egui::RichText::new(label).strong().color(color));
-            let daemon_color = match &state.daemon_status {
-                crate::daemon::DaemonStatus::Connected => theme::ok_color(),
-                crate::daemon::DaemonStatus::Connecting => theme::warn_color(),
-                crate::daemon::DaemonStatus::Disconnected => theme::muted_fg(),
-                crate::daemon::DaemonStatus::Error(_) => theme::error_color(),
-            };
-            ui.label(
-                egui::RichText::new(state.daemon_status.label())
-                    .small()
-                    .color(daemon_color),
-            );
-        });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if state.system_refreshing {
+                        ui.spinner();
+                    } else {
+                        status_badge(ui, "SYNCED", theme::ok_color());
+                    }
 
-        // Column 2: disk usage.
-        columns[2].vertical_centered(|ui| {
-            ui.label(
-                egui::RichText::new("Disk usage")
-                    .small()
-                    .color(theme::muted_fg()),
-            );
-            if state.disk_info.available {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} / {}",
-                        format_bytes(state.disk_info.used_bytes),
-                        format_bytes(state.disk_info.total_bytes)
-                    ))
-                    .strong(),
-                );
-                ui.label(
-                    egui::RichText::new(format!("{:.1}%", state.disk_info.usage_percent())).small(),
-                );
-            } else {
-                ui.label(egui::RichText::new("unavailable").color(theme::muted_fg()));
-            }
-        });
+                    ui.separator();
 
-        // Column 3: refresh status.
-        columns[3].vertical_centered(|ui| {
-            ui.label(
-                egui::RichText::new("Refresh")
-                    .small()
-                    .color(theme::muted_fg()),
-            );
-            if state.system_refreshing {
-                ui.label(egui::RichText::new("refreshing…").color(theme::warn_color()));
-            } else {
-                ui.label(egui::RichText::new("idle").color(theme::muted_fg()));
-            }
+                    if state.disk_info.available {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} free",
+                                    format_bytes(state.disk_info.free_bytes)
+                                ))
+                                .small()
+                                .strong()
+                                .color(theme::text_color()),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{:.1}% used",
+                                    state.disk_info.usage_percent()
+                                ))
+                                .small()
+                                .color(theme::muted_fg()),
+                            );
+                        });
+                    }
+
+                    ui.separator();
+
+                    let (engine_color, engine_label) = engine_status_row(&state.engine_status);
+                    status_badge(ui, engine_label, engine_color);
+                });
+            });
         });
-    });
 }
 
-fn engine_status_row(status: &crate::state::app_state::EngineStatus) -> (egui::Color32, String) {
+fn engine_status_row(status: &EngineStatus) -> (egui::Color32, &'static str) {
     match status {
-        crate::state::app_state::EngineStatus::NotConfigured => {
-            (theme::warn_color(), status.label().to_string())
-        }
-        crate::state::app_state::EngineStatus::Connecting => {
-            (theme::warn_color(), status.label().to_string())
-        }
-        crate::state::app_state::EngineStatus::Connected => {
-            (theme::ok_color(), status.label().to_string())
-        }
-        crate::state::app_state::EngineStatus::Degraded => {
-            (theme::warn_color(), status.label().to_string())
-        }
-        crate::state::app_state::EngineStatus::Disconnected(_) => {
-            (theme::error_color(), status.label().to_string())
-        }
+        EngineStatus::Connected => (theme::ok_color(), "ENGINE CONNECTED"),
+        EngineStatus::Connecting => (theme::warn_color(), "ENGINE CONNECTING"),
+        EngineStatus::Degraded => (theme::warn_color(), "ENGINE DEGRADED"),
+        EngineStatus::Disconnected(_) => (theme::error_color(), "ENGINE OFFLINE"),
+        EngineStatus::NotConfigured => (theme::muted_fg(), "ENGINE READY"),
     }
 }
