@@ -24,13 +24,7 @@ pub fn render_sidebar(
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
-                    ui.add(
-                        egui::Image::from_bytes(
-                            "bytes://oxendock-mark.png",
-                            include_bytes!("../../assets/branding/oxendock-icon-256.png"),
-                        )
-                        .max_size(egui::vec2(48.0, 48.0)),
-                    );
+                    draw_brand_mark(ui, 48.0);
                     ui.label(
                         egui::RichText::new("OXENDOCK")
                             .strong()
@@ -97,4 +91,58 @@ fn page_icon(page: Page) -> &'static str {
         Page::Volumes => "\u{1f4bd}",     // 💾
         Page::Settings => "\u{2699}",     // ⚙
     }
+}
+
+fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        egui::Rounding::same(size * 0.22),
+        egui::Color32::from_rgb(21, 25, 35),
+    );
+    let accent = egui::Color32::from_rgb(108, 123, 255);
+    let light = egui::Color32::from_rgb(157, 167, 255);
+    let green = egui::Color32::from_rgb(97, 208, 149);
+    let s = size / 128.0;
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            rect.min + egui::vec2(28.0 * s, 34.0 * s),
+            egui::vec2(72.0 * s, 14.0 * s),
+        ),
+        0.0,
+        accent,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            rect.min + egui::vec2(28.0 * s, 34.0 * s),
+            egui::vec2(14.0 * s, 66.0 * s),
+        ),
+        0.0,
+        accent,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            rect.min + egui::vec2(52.0 * s, 48.0 * s),
+            egui::vec2(48.0 * s, 46.0 * s),
+        ),
+        0.0,
+        light,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            rect.min + egui::vec2(66.0 * s, 62.0 * s),
+            egui::vec2(20.0 * s, 18.0 * s),
+        ),
+        0.0,
+        egui::Color32::from_rgb(21, 25, 35),
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            rect.min + egui::vec2(86.0 * s, 28.0 * s),
+            egui::vec2(14.0 * s, 14.0 * s),
+        ),
+        0.0,
+        green,
+    );
 }

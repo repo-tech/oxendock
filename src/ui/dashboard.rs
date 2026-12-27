@@ -93,6 +93,29 @@ pub fn render_dashboard(
     separator(ui);
 
     ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Docker Engine").strong());
+        if ui.button("Start Docker Desktop").clicked() {
+            let _ = command_tx.send(Command::StartDockerDesktop);
+        }
+        if ui.button("Install Docker Desktop").clicked() {
+            let _ = command_tx.send(Command::InstallDockerDesktop);
+        }
+        if ui.button("Retry connection").clicked() {
+            let _ = command_tx.send(Command::ConnectDocker);
+            let _ = command_tx.send(Command::ListContainers);
+            let _ = command_tx.send(Command::ListImages);
+            let _ = command_tx.send(Command::ListNetworks);
+        }
+    });
+
+    if let crate::state::app_state::EngineStatus::Disconnected(reason) = &state.engine_status {
+        ui.colored_label(theme::error_color(), format!("Docker Engine: {reason}"));
+    }
+
+    ui.add_space(12.0);
+    separator(ui);
+
+    ui.horizontal(|ui| {
         ui.label(egui::RichText::new("Daemon").strong());
         if ui.button("Start").clicked() {
             let _ = command_tx.send(Command::StartDaemon);

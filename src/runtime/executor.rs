@@ -229,19 +229,11 @@ impl Runtime {
                     }
                     Command::ConnectDocker => {
                         let _ = event_tx.send(Event::from(EngineStatus::Connecting));
-                        match DockerService::connect() {
-                            Ok(service) => match service.health_check().await {
-                                Ok(_) => {
-                                    let _ = event_tx.send(Event::from(EngineStatus::Connected));
-                                    docker = Some(service);
-                                }
-                                Err(error) => {
-                                    let message = friendly_docker_error(&error.to_string());
-                                    let _ = event_tx.send(Event::OperationFailed(message.clone()));
-                                    let _ = event_tx
-                                        .send(Event::from(EngineStatus::Disconnected(message)));
-                                }
-                            },
+                        match DockerService::connect_with_health().await {
+                            Ok(service) => {
+                                let _ = event_tx.send(Event::from(EngineStatus::Connected));
+                                docker = Some(service);
+                            }
                             Err(error) => {
                                 let message = friendly_docker_error(&error.to_string());
                                 let _ = event_tx.send(Event::OperationFailed(message.clone()));
@@ -253,9 +245,21 @@ impl Runtime {
                     Command::StartDockerDesktop => {
                         #[cfg(windows)]
                         {
-                            let candidate = r"C:\Program Files\Docker\Docker\Docker Desktop.exe";
-                            if std::path::Path::new(candidate).is_file()
-                                && std::process::Command::new(candidate).spawn().is_ok()
+                            let candidates = [
+                                std::env::var_os("ProgramFiles").map(|root| {
+                                    std::path::PathBuf::from(root).join(r"Docker\Docker\Docker Desktop.exe")
+                                }),
+                                std::env::var_os("LOCALAPPDATA").map(|root| {
+                                    std::path::PathBuf::from(root).join(r"Docker\Docker Desktop.exe")
+                                }),
+                                Some(std::path::PathBuf::from(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")),
+                            ];
+                            let executable = candidates
+                                .into_iter()
+                                .flatten()
+                                .find(|candidate| candidate.is_file());
+                            if let Some(executable) = executable
+                                && std::process::Command::new(executable).spawn().is_ok()
                             {
                                 let _ = event_tx.send(Event::OperationFailed(
                                     "Docker Desktop is starting. Retry in a few seconds.".into(),
