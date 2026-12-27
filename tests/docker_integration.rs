@@ -3,10 +3,13 @@
 use oxendock::docker::{DockerService, EngineKind, Transport};
 
 #[test]
-fn default_connection_targets_windows_named_pipe() {
+fn default_connection_targets_platform_transport() {
     let config = oxendock::docker::ConnectionConfig::default();
     assert_eq!(config.kind, EngineKind::Docker);
+    #[cfg(windows)]
     assert!(matches!(config.transport, Transport::NamedPipe(_)));
+    #[cfg(unix)]
+    assert!(matches!(config.transport, Transport::UnixSocket(_)));
 }
 
 #[tokio::test]
