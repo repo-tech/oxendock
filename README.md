@@ -5,12 +5,28 @@
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
 [![Version](https://img.shields.io/badge/version-0.1.0-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
+[![GitHub Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases&sort=semver)](https://github.com/repo-tech/oxendock/releases/latest)
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
 > Current version: **0.1.0 Alpha**
 >
 > OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
+
+## Download OxenDock
+
+| Channel | Version | Download |
+|---|---|---|
+| Latest stable/alpha release | `v0.1.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases) |
+| Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
+
+1. Open the latest GitHub release.
+2. Download `OxenDock-v0.1.0-windows-x86_64.exe`.
+3. Verify the accompanying `.sha256` file.
+4. Run OxenDock on Windows 10 or Windows 11 (64-bit).
+5. Install or start Docker Desktop, then click **Retry connection** in OxenDock.
+
+> Windows SmartScreen may show an unsigned-binary warning until OxenDock is digitally signed.
 
 ## What OxenDock Provides
 
@@ -110,6 +126,33 @@ tests/
   state_tests.rs          Settings and state coverage
 docs/                     Development, testing, roadmap, and release docs
 ```
+
+## How OxenDock Works
+
+OxenDock keeps the egui render thread independent from engine operations:
+
+1. The UI sends typed commands through a Tokio channel.
+2. The background runtime initializes a Bollard Docker client.
+3. Windows named-pipe discovery prefers Docker Desktop's local engine.
+4. Docker operations execute asynchronously and return typed events.
+5. The UI state updates only from runtime events.
+6. Loading, disconnected, success, and error states remain visible in the interface.
+
+This architecture avoids UI freezing and keeps Docker API failures explicit.
+
+## Benchmarks
+
+Measured locally on the current Windows development environment:
+
+| Metric | Current result | Measurement |
+|---|---:|---|
+| Release executable | ~5.13 MB | Windows GNU x86-64 release binary |
+| Test suite | 14 tests | Architecture, state, and Docker probe tests |
+| Docker engine test | Graceful skip | When Docker Desktop is unavailable |
+| UI framework | egui 0.29 | Native GPU-backed desktop UI |
+| Docker client | Bollard 0.22 | Windows named pipe and HTTP/TCP support |
+
+These are engineering baselines, not synthetic Docker workload benchmarks. Container operation latency depends on Docker Desktop, the local engine, disk speed, image size, and network speed.
 
 ## Development
 

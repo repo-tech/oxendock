@@ -64,3 +64,12 @@ Upload the Windows release binary and checksums.
 
 **Step 11: Verify release page, tag, version and downloadable assets**
 Ensure the release page displays correct version, tag, and downloadable files.
+
+### Release Artifact
+
+Tagged builds must publish:
+
+- `OxenDock-v<version>-windows-x86_64.exe`
+- `OxenDock-v<version>-windows-x86_64.exe.sha256`
+
+The checksum is generated from the actual release binary produced by the tag workflow.
