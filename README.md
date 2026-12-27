@@ -8,7 +8,8 @@
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
-> Current version: **0.1.0 Alpha**  
+> Current version: **0.1.0 Alpha**
+>
 > OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
 
 ## Preview
