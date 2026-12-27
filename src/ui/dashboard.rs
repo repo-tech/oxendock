@@ -97,7 +97,7 @@ pub fn render_dashboard(
         if ui.button("Start Docker Desktop").clicked() {
             let _ = command_tx.send(Command::StartDockerDesktop);
         }
-        if ui.button("Install Docker Desktop").clicked() {
+        if ui.button("Repair Docker Desktop").clicked() {
             let _ = command_tx.send(Command::InstallDockerDesktop);
         }
         if ui.button("Retry connection").clicked() {

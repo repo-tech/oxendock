@@ -245,14 +245,27 @@ impl Runtime {
                     Command::StartDockerDesktop => {
                         #[cfg(windows)]
                         {
+                            let docker_cli = r"C:\Program Files\Docker\Docker\resources\bin\docker.exe";
+                            if std::path::Path::new(docker_cli).is_file() {
+                                let _ = std::process::Command::new(docker_cli)
+                                    .args(["desktop", "restart"])
+                                    .spawn();
+                            }
                             let candidates = [
                                 std::env::var_os("ProgramFiles").map(|root| {
                                     std::path::PathBuf::from(root).join(r"Docker\Docker\Docker Desktop.exe")
                                 }),
+                                std::env::var_os("ProgramFiles").map(|root| {
+                                    std::path::PathBuf::from(root).join(r"Docker\Docker\frontend\Docker Desktop.exe")
+                                }),
                                 std::env::var_os("LOCALAPPDATA").map(|root| {
                                     std::path::PathBuf::from(root).join(r"Docker\Docker Desktop.exe")
                                 }),
+                                std::env::var_os("LOCALAPPDATA").map(|root| {
+                                    std::path::PathBuf::from(root).join(r"Programs\DockerDesktop\Docker Desktop.exe")
+                                }),
                                 Some(std::path::PathBuf::from(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")),
+                                Some(std::path::PathBuf::from(r"C:\Program Files\Docker\Docker\frontend\Docker Desktop.exe")),
                             ];
                             let executable = candidates
                                 .into_iter()
@@ -261,6 +274,11 @@ impl Runtime {
                             if let Some(executable) = executable
                                 && std::process::Command::new(executable).spawn().is_ok()
                             {
+                                let backend = std::path::PathBuf::from(r"C:\Program Files\Docker\Docker\resources\com.docker.backend.exe");
+                                if backend.is_file() {
+                                    let _ = std::process::Command::new(&backend)
+                                        .spawn();
+                                }
                                 let _ = event_tx.send(Event::OperationFailed(
                                     "Docker Desktop is starting. Retry in a few seconds.".into(),
                                 ));
@@ -286,6 +304,7 @@ impl Runtime {
                                     "--exact",
                                     "--id",
                                     "Docker.DockerDesktop",
+                                    "--force",
                                     "--accept-package-agreements",
                                     "--accept-source-agreements",
                                 ])
