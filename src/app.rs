@@ -61,7 +61,7 @@ impl eframe::App for OxenDockApp {
 
         // Build the shell: top bar, sidebar, and central content area.
         egui::TopBottomPanel::top("oxendock_topbar").show(ctx, |ui| {
-            ui::topbar::render_topbar(ui, &self.state);
+            ui::topbar::render_topbar(ui, &self.state, &self.command_tx);
         });
 
         // Left sidebar navigation.
@@ -83,7 +83,12 @@ impl eframe::App for OxenDockApp {
             egui::Frame::none()
                 .inner_margin(egui::Margin::symmetric(18.0, 14.0))
                 .show(ui, |ui| {
-                    self.render_current_page(ui);
+                    egui::ScrollArea::vertical()
+                        .id_salt("oxendock-main-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.render_current_page(ui);
+                        });
                 });
         });
     }

@@ -18,20 +18,17 @@ pub fn render_dashboard(
         "Docker engine, daemon health, storage, and resources",
     );
 
-    egui::Grid::new("overview-metrics")
-        .num_columns(4)
-        .spacing([10.0, 10.0])
-        .min_col_width(175.0)
-        .show(ui, |ui| {
-            let running = state
-                .containers
-                .iter()
-                .filter(|container| {
-                    container.state == Some(bollard::models::ContainerSummaryStateEnum::RUNNING)
-                })
-                .count();
-            let stopped = state.containers.len().saturating_sub(running);
+    ui.columns(4, |columns| {
+        let running = state
+            .containers
+            .iter()
+            .filter(|container| {
+                container.state == Some(bollard::models::ContainerSummaryStateEnum::RUNNING)
+            })
+            .count();
+        let stopped = state.containers.len().saturating_sub(running);
 
+        columns[0].vertical(|ui| {
             metric_card(
                 ui,
                 "Containers",
@@ -39,6 +36,8 @@ pub fn render_dashboard(
                 "Total reported",
                 theme::accent_color(),
             );
+        });
+        columns[1].vertical(|ui| {
             metric_card(
                 ui,
                 "Running",
@@ -46,6 +45,8 @@ pub fn render_dashboard(
                 "Docker reported",
                 theme::ok_color(),
             );
+        });
+        columns[2].vertical(|ui| {
             metric_card(
                 ui,
                 "Stopped",
@@ -53,6 +54,8 @@ pub fn render_dashboard(
                 "Docker reported",
                 theme::muted_fg(),
             );
+        });
+        columns[3].vertical(|ui| {
             metric_card(
                 ui,
                 "Images",
@@ -60,8 +63,8 @@ pub fn render_dashboard(
                 "Local cache",
                 theme::accent_color(),
             );
-            ui.end_row();
         });
+    });
 
     ui.add_space(12.0);
 

@@ -1,11 +1,17 @@
 //! Compact top navigation and live status bar.
 
+use crate::runtime::events::Command;
 use crate::state::app_state::{AppState, EngineStatus};
 use crate::system::disk::format_bytes;
 use crate::ui::components::status_badge;
 use crate::ui::theme;
+use tokio::sync::mpsc;
 
-pub fn render_topbar(ui: &mut egui::Ui, state: &AppState) {
+pub fn render_topbar(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    command_tx: &mpsc::UnboundedSender<Command>,
+) {
     egui::Frame::none()
         .fill(theme::surface_color())
         .stroke(egui::Stroke::new(1.0_f32, theme::border_color()))
@@ -27,6 +33,22 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &AppState) {
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_sized(
+                            [72.0, 32.0],
+                            egui::Button::new("Refresh")
+                                .fill(theme::accent_color().gamma_multiply(0.22)),
+                        )
+                        .clicked()
+                    {
+                        let _ = command_tx.send(Command::ConnectDocker);
+                        let _ = command_tx.send(Command::RefreshDaemon);
+                        let _ = command_tx.send(Command::RefreshSystemInformation);
+                        let _ = command_tx.send(Command::ListContainers);
+                        let _ = command_tx.send(Command::ListImages);
+                        let _ = command_tx.send(Command::ListNetworks);
+                    }
+                    ui.separator();
                     if state.system_refreshing {
                         ui.spinner();
                     } else {
