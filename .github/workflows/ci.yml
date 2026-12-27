@@ -17,11 +17,13 @@ jobs:
       - name: Checkout repository
         shell: pwsh
         run: |
-          git init
-          git remote remove origin 2>$null
-          git remote add origin https://github.com/repo-tech/oxendock.git
-          git fetch --depth=1 origin main
-          git reset --hard origin/main
+          $archive = Join-Path $env:RUNNER_TEMP "oxendock-main.zip"
+          Invoke-WebRequest "https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip" -OutFile $archive
+          $extract = Join-Path $env:RUNNER_TEMP "oxendock-main"
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Expand-Archive $archive -DestinationPath $extract -Force
+          $source = Join-Path $extract "oxendock-main"
+          Get-ChildItem -LiteralPath $source -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
 
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
