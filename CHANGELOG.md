@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.2.0] - 2026-12-27
+
+### Added
+- Independent `oxendockd` daemon executable
+- Versioned JSON request/response IPC protocol
+- Windows named-pipe and Linux Unix socket transports
+- `oxendock daemon start/status/stop`, `version`, and `info` CLI commands
+- Non-blocking daemon health and information state in the egui desktop
+- Docker Desktop start, install, and retry controls
+- Original OxenDock mark, SVG logo, PNG icon, and multi-resolution ICO
+- Windows MSI source with Start Menu and desktop shortcuts
+- Windows and Linux GitHub Actions jobs
+- Windows MSI and checksum release artifacts
+
+### Changed
+- Updated OxenDock to 0.2.0 across application and package metadata
+- Improved the dark native interface and dashboard status hierarchy
+- Restored real Docker transport probing across named-pipe endpoints
+
+### Fixed
+- Removed the broken sidebar image placeholder
+- Corrected Windows named-pipe platform gating
+- Made Docker and host disk integration tests safe on hosted runners
+- Fixed Linux Rust 1.101 Clippy diagnostics
+- Added `cargo-wix` installation to Windows CI and release workflows
+
+### Security
+- OxenDock remains a Docker API client; it does not claim independent container execution
+- Daemon protocol and IPC do not persist Docker credentials
+
+### Documentation
+- Added daemon IPC, architecture, installation, testing, and roadmap documentation
+- Added professional repository issue templates
+
 ## [Unreleased]
 
 ### Added

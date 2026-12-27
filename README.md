@@ -17,11 +17,26 @@
 
 | Channel | Version | Download |
 |---|---|---|
-| Latest stable/alpha release | `v0.1.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases) |
+| Latest release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
+| Windows Package Manager | `v0.2.0` | `winget install --id RepoTech.OxenDock --exact --source winget` |
 | Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
 
+### Winget
+
+```powershell
+winget install --exact --id RepoTech.OxenDock --source winget
+```
+
+Upgrade an existing installation:
+
+```powershell
+winget upgrade --exact --id RepoTech.OxenDock --source winget
+```
+
+### Direct download
+
 1. Open the latest GitHub release.
-2. Download `OxenDock-v0.1.0-windows-x86_64.exe`.
+2. Download `OxenDock-Setup-v0.2.0-x64.msi`.
 3. Verify the accompanying `.sha256` file.
 4. Run OxenDock on Windows 10 or Windows 11 (64-bit).
 5. Install or start Docker Desktop, then click **Retry connection** in OxenDock.
