@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a reproducible OxenDock bug
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Please provide enough detail for the maintainer to reproduce the issue."
+  - type: input
+    id: version
+    attributes:
+      label: OxenDock version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: docker
+    attributes:
+      label: Docker Desktop version
+      placeholder: "Docker Desktop 4.x"
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Start Docker Desktop\n2. Open OxenDock\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Windows 11 x64, Rust stable"

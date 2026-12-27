@@ -2,11 +2,11 @@
 name = "oxendock"
 version = "0.1.0"
 edition = "2024"
-description = "Native Power. Minimal Footprint. A lightweight Rust-native desktop container management platform."
+description = "A lightweight, native Rust desktop container manager for Docker Desktop on Windows."
 authors = ["Himanshu Gupta"]
 license = "MIT"
 repository = "https://github.com/repo-tech/oxendock.git"
-keywords = ["container", "desktop", "docker", "egui", "eframe", "gui"]
+keywords = ["container", "desktop", "docker", "egui", "rust"]
 categories = ["gui", "system"]
 
 [workspace]

@@ -12,11 +12,12 @@
 >
 > OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
 
-## Preview
+## What OxenDock Provides
 
-The desktop interface provides an engine indicator, dashboard metrics, container controls, image management, network management, container inspection, logs, and system disk information.
-
-![OxenDock container dashboard](docs/assets/oxendock-desktop.png)
+| Dashboard | Containers | Images & Networks |
+|---|---|---|
+| Live engine and host metrics | Lifecycle controls and logs | Local inventory and pull operations |
+| Real Docker connection state | Container inspect and status | Network attach and detach |
 
 ## Highlights
 

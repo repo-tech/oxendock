@@ -22,6 +22,7 @@
 ### Documentation
 - Added an accurate modern project README
 - Updated development and testing documentation
+- Refined CI checkout behavior for pushed commits
 
 ## [0.1.0] - 2026-12-27
 
