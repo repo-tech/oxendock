@@ -1,164 +1,152 @@
-//! OxenDock - Native Rust Desktop Container Management
-//! 
-//! A lightweight, native Rust desktop container management platform intended
-//! to become a free, open-source alternative to Docker Desktop and OrbStack.
-//! 
-//! ## Current Status (Alpha - Phase 1)
-//! 
-//! ✅ GUI foundation (eframe + egui)
-//! ✅ Host system monitoring (sysinfo: disk, CPU, memory)
-//! ✅ Navigation (6 pages: Dashboard, Containers, Local Images, Cloud Hub, Volumes, Settings)
-//! ✅ Engine status display (honest "Not configured" state)
-//! ✅ Application settings with JSON persistence
-//! ✅ Conventional commit messages
-//! ✅ Semantic versioning (0.1.0)
-//! ✅ Changelog maintenance
-//! ✅ Release workflow automation
-//! ✅ Git history discipline
-//! ⏳ Planned: Docker Engine integration (Phase 2+)
- //! ❌ Not implemented: Fake data, simulated metrics
-//! 
-//! ## Product Vision
-//! 
-//! OxenDock aims to become a free, open-source alternative to Docker Desktop and OrbStack,
-//! providing a native desktop container management experience with minimal footprint and maximal performance.
-//! 
-//! ## Technology Stack
-//! 
-//! - **Rust**: 1.100.1, target: x86_64-pc-windows-gnu
-//! - **GUI**: eframe 0.29 + egui 0.29 (native desktop)
-//! - **System**: sysinfo 0.33.1 (host metrics)
-//! - **Runtime**: Tokio 1.full (background tasks)
-//! - **Serialization**: serde + serde_json
-//! - **Error handling**: anyhow + thiserror
-//! - **Logging**: tracing + tracing-subscriber
-//! 
-//! ## Screenshots
-//! 
-//! <img src="https://raw.githubusercontent.com/repo-tech/oxendock/main/artwork/oxen-dock-dashboard.png" 
-//!      alt="OxenDock Dashboard" 
-//!      width="400"/>
-//! <img src="https://raw.githubusercontent.com/repo-tech/oxendock/main/artwork/oxen-dock-sidebar.png" 
-//!      alt="OxenDock Sidebar" 
-//!      width="200"/>
-//!
-//! ## Installation
-//!
-//! ### From Source (Windows)
-//!
-//! ```powershell
-//! // Prerequisites
-//! 1. Install Rust: winget install -e ID=Foundation.Rustup
-//! 2. Install Git: winget install Git.Git
-//!
-//! // Build and run
-//! git clone https://github.com/repo-tech/oxendock.git
-//! cd oxendock
-//! cargo run --release
-//! ```
-//!
-//! ### Binary Releases
-//!
-//! Pre-built Windows installers will be available on the GitHub Releases page once Phase 1 alpha is published.
-//!
-//! ## Build Instructions
-//!
-//! ```powershell
-//! // Build debug
-//! cargo run
-//!
-//! // Build release
-//! cargo build --release
-//!
-//! // Check formatting
-//! cargo fmt --all -- --check
-//!
-//! // Check compilation
-//! cargo check
-//!
-//! // Run tests
-//! cargo test
-//!
-//! // Run clippy
-//! cargo clippy -- -D warnings
-//! ```
-//!
-//! ## Development Setup
-//!
-//! ```powershell
-//! // 1. Fork the repository on GitHub
-//! // 2. Create a feature branch: git checkout -b feature/foo
-//! // 3. Make changes following Conventional Commits
-//! // 4. Run `cargo fmt --all -- --check` before committing
-//! // 5. Run `cargo test` to verify no regressions
-//! // 6. Commit with descriptive message: git commit -m 'feat(ui): add network monitoring'
-//! // 7. Push: git push origin feature/foo
-//! // 8. Open a Pull Request
-//! ```
-//!
-//! ## Testing Instructions
-//!
-//! ```powershell
-//! // Run all checks
-//! cargo fmt --all -- --check
-//! cargo check
-//! cargo test
-//! cargo clippy -- -D warnings
-//! ```
-//!
-//! ## Roadmap
-//!
-//! ### Phase 1 (Complete) - Foundation
-//! - GUI foundation and host system monitoring
-//! - Application lifecycle and settings persistence
-//! - Navigation and page structure
-//! - Conventional commits and release workflow
-//!
-//! ### Phase 2 (Planned) - Container Engine Integration
-//! - Docker/Podman API via Bollard
-//! - Container CRUD operations
-//! - Engine connection management
-//!
-//! ### Phase 3 (Planned) - Image & Volume Management
-//! - Image listing and search
-//! - Volume management with safe deletion
-//!
-//! ### Phase 4 (Planned) - Cloud Registry Integration
-//! - Docker Hub REST API search
-//! - Private registry authentication
-//! - Image pull/push with progress
-//! ```
-//! 
-//! ## Contribution Guidelines
-//!
-//! 1. Conventional Commits: `feat(core):`, `fix(runtime):`, `docs(docu):`, etc.
-//! 2. Code Style: Run `cargo fmt --all -- --check` before committing
-//! 3. Testing: Run `cargo test` - all tests must pass
-//! 4. No fake data: Never invent container/volume/image data
-//! 5. Branch policy: Use feature/bug/fix/perf branches; never force-push
-//! 6. Release process: Follow RELEASE_PROCESS.md for alpha releases
-//!
-//! ## License
-//!
-//! Copyright (c) 2024 Himanshu Gupta
-//!
-//! Licensed under the MIT License (MIT - see LICENSE.txt)
-//!
-//! Permission is hereby granted, free of charge, to any person obtaining a copy
-//! of this software and associated documentation files (the "Software"), to deal
-//! in the Software without restriction, including without limitation the rights
-//! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-//! copies of the Software, and to permit persons to whom the Software is
-//! furnished to do so, subject to the following conditions:
-//!
-//! The above copyright notice and this permission notice shall be included in all
-//! copies or substantial portions of the Software.
-//!
-//! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-//! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-//! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-//! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-//! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-//! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-//! SOFTWARE.
-//```
+# OxenDock
+
+[![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
+[![Version](https://img.shields.io/badge/version-0.1.0-blueviolet.svg)](CHANGELOG.md)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
+
+**OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
+
+> Current version: **0.1.0 Alpha**  
+> OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
+
+## Preview
+
+The desktop interface provides an engine indicator, dashboard metrics, container controls, image management, network management, container inspection, logs, and system disk information.
+
+![OxenDock container dashboard](docs/assets/oxendock-desktop.png)
+
+## Highlights
+
+- Native Rust desktop application with egui
+- Docker Desktop integration through Bollard 0.22
+- Windows named-pipe and HTTP/TCP engine discovery
+- Automatic Docker connection and engine health checks
+- Container list with start, stop, restart, pause, unpause, inspect, logs, and remove actions
+- Local image list and Docker image pull progress
+- Docker network list plus container connect/disconnect operations
+- Container details and recent log viewer
+- Dashboard engine, container, image, storage, and host metrics
+- Real host disk usage from sysinfo
+- Async Tokio runtime; UI remains responsive
+- JSON application settings
+- Friendly loading, disconnected, and error states
+- No simulated containers, images, networks, or disk metrics
+
+## Docker Requirements
+
+OxenDock uses the Docker Engine API. Docker Desktop is recommended on Windows.
+
+- Install Docker Desktop, or start an existing installation.
+- Enable the Docker Engine and wait until Docker Desktop reports it is running.
+- OxenDock connects using Docker's Windows named pipe.
+- Docker Engine must be running before container or image operations can succeed.
+
+OxenDock includes UI actions to start Docker Desktop or launch Docker Desktop installation through `winget` when Docker Desktop is missing.
+
+```powershell
+winget install --exact --id Docker.DockerDesktop
+```
+
+## Getting Started
+
+### Prerequisites
+
+- Windows 10 or Windows 11
+- Docker Desktop for Windows
+- Rust 1.85 or newer
+- Git
+
+### Run from Source
+
+```powershell
+git clone https://github.com/repo-tech/oxendock.git
+cd oxendock
+cargo run --release
+```
+
+### Build Release Binary
+
+```powershell
+cargo build --release
+.\target\release\oxendock.exe
+```
+
+The release profile is configured for a small native binary; it does not require a WebView or browser runtime.
+
+## Features
+
+| Area | Status | Details |
+|---|---|---|
+| Docker connection | Implemented | Docker Desktop named pipe, Docker context, Unix socket, HTTP/TCP discovery |
+| Engine health | Implemented | Docker API ping and connection state |
+| Containers | Implemented | List, start, stop, restart, pause, unpause, remove |
+| Container details | Implemented | Docker inspect response |
+| Container logs | Implemented | Stdout/stderr log streaming |
+| Images | Implemented | List local images and pull images |
+| Pull progress | Implemented | Live Docker pull status and progress detail |
+| Networks | Implemented | List, connect, disconnect |
+| Dashboard | Implemented | Real engine, container, image, and disk state |
+| Settings | Implemented | Theme and system refresh persistence |
+| Cloud Hub | UI foundation | Registry operations planned |
+| Volumes | UI foundation | Volume operations planned |
+
+## Project Structure
+
+```text
+src/
+  app.rs                 egui application shell
+  docker/                Docker service and engine transport
+  runtime/               Tokio command/event executor
+  state/                 Navigation, settings, and live data state
+  system/                Host disk and system information
+  ui/                    Native pages and theme
+tests/
+  architecture_tests.rs   Architecture and state coverage
+  docker_integration.rs   Docker probe and graceful daemon skip
+  state_tests.rs          Settings and state coverage
+docs/                     Development, testing, roadmap, and release docs
+```
+
+## Development
+
+```powershell
+cargo fmt --all -- --check
+cargo check
+cargo test
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --release
+```
+
+See [Development Guide](docs/DEVELOPMENT.md), [Testing Guide](docs/TESTING.md), [Contributing Guide](CONTRIBUTING.md), and [Roadmap](docs/ROADMAP.md).
+
+## GitHub Actions
+
+The CI workflow runs on `windows-latest` for:
+
+- Rust formatting
+- Cargo compilation
+- Unit and integration tests
+- Strict Clippy
+- Windows release build
+
+The Docker daemon probe skips gracefully when Docker is unavailable in a hosted runner or local test environment.
+
+## Security
+
+OxenDock stores only application preferences and never stores Docker credentials itself. Docker authentication remains under Docker Desktop or Docker Engine control.
+
+Report security concerns privately by following [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening an issue or pull request.
+
+Use Conventional Commits, keep changes focused, preserve unrelated work, and run the complete quality gate before submission.
+
+## License
+
+OxenDock is licensed under the [MIT License](LICENSE).
+
+Copyright (c) 2026 Himanshu Gupta

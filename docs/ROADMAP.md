@@ -6,10 +6,13 @@
 - Navigation and page structure
 - Conventional commits and release workflow
 
-## Phase 2 (Planned) - Container Engine Integration
-- Docker/Podman API via Bollard
-- Container CRUD operations
-- Engine connection management
+## Phase 2 (Complete) - Docker Engine Integration
+- Docker Desktop Windows named-pipe connection
+- Container list and lifecycle operations
+- Container inspect and logs
+- Image list and pull progress
+- Network list, connect, and disconnect
+- Connection and loading states
 
 ## Phase 3 (Planned) - Image & Volume Management
 - Image listing and search

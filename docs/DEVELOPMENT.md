@@ -3,8 +3,9 @@
 ## Getting Started
 
 ### Prerequisites
-- Rust 1.100.1 or newer
-- Windows operating system (officially supported)
+- Rust stable with the edition 2024 toolchain
+- Windows 10 or Windows 11
+- Docker Desktop for daemon-backed development
 - Git for version control
 
 ### Initial Setup
@@ -41,6 +42,7 @@ cargo test
 # Run specific test suite
 cargo test --test state_tests
 cargo test --test architecture_tests
+cargo test --test docker_integration
 ```
 
 ### Code Quality Checks

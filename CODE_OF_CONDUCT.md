@@ -2,12 +2,12 @@
 
 ## Our Pledge
 
-In the interest of fostering an open and welcoming environment, we as
-contributors and maintainers pledge to make participation in this project
-a harassment-free experience for everyone, regardless of age, body size,
+In the interest of fostering an open and welcoming environment, contributors
+and maintainers pledge to make participation in OxenDock a harassment-free
+experience for everyone, regardless of age, body size, visible or invisible
 disability, ethnicity, sex characteristics, gender identity and expression,
-sexual orientation, nationality, personal appearance, socioeconomic status,
-race, religion, or career stage.
+level of experience, education, socioeconomic status, nationality, personal
+appearance, race, religion, or sexual identity and orientation.
 
 ## Our Standards
 
@@ -22,18 +22,19 @@ all participants:
 
 Examples of unacceptable behavior:
 
-- The use of sexualized language or advances
-- Trolling, insulting or derogatory comments
+- Sexualized language or unwelcome advances
+- Trolling, insulting, or derogatory comments
 - Personal or political attacks
-- Harassment or public shaming
+- Public or private harassment
+- Publishing another person's private information without permission
+- Threatening or intentionally harmful behavior
 - Other conduct which could reasonably be considered inappropriate in a professional setting
 
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported by opening an issue or contacting the maintainers directly.
-All complaints will be reviewed and investigated and will result in a
-response that is deemed appropriate and fair.
+reported privately by opening a security or conduct report through GitHub.
+All reports will be reviewed and investigated promptly and fairly.
 
 Maintainers have the right to remove, edit, or reject comments, commits,
 code, issues, and other contributions that are not aligned with this Code of

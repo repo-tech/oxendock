@@ -4,7 +4,7 @@
 
 | Version | Supported | Notes |
 |---------|-----------|-------|
-| 0.1.0 | :white_check_mark: | Alpha release, no Docker Engine integration |
+| 0.1.0 | :white_check_mark: | Docker Desktop integration under active development |
 
 ## Reporting Vulnerabilities
 
@@ -23,8 +23,10 @@ Please report security vulnerabilities via GitHub Issues with the `security` lab
 
 - No credentials or tokens are ever committed to Git
 - Settings are persisted as JSON without sensitive data
-- No external network calls in Phase 1
-- All input validation happens through egui disabled states
+- Docker API calls are isolated in the async Rust runtime
+- Docker credentials remain controlled by Docker Desktop or Docker Engine
+- The UI does not display or persist Docker credentials
+- No container, image, or network data is fabricated
 
 ### Secure Development
 

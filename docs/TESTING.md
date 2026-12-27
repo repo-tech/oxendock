@@ -4,7 +4,8 @@
 
 ### Unit Tests
 
-The project includes 7 passing unit tests:
+The project includes unit and integration coverage for application state,
+architecture boundaries, and Docker daemon availability.
 
 ```powershell
 # Run all unit tests
@@ -19,11 +20,12 @@ cargo test --test architecture_tests
 
 | Test Name | Status | Description |
 |-----------|--------|-------------|
-| `test_command_and_event_types_are_exhaustive_for_phase1` | ✅ Pass | Verifies Phase 1 command/event type coverage |
+| `test_command_and_event_types_are_exhaustive_for_phase1` | ✅ Pass | Verifies command/event type coverage |
 | `test_app_state_holds_honest_engine_state_without_engine` | ✅ Pass | Verifies AppState engine state defaults |
 | `test_engine_status_can_transition_to_configured` | ✅ Pass | Verifies EngineStatus transitions |
 | `test_disk_info_available_flag_reflects_real_measurement` | ✅ Pass | Verifies disk info reflects real measurement |
 | `test_settings_persistence_path_is_absolute` | ✅ Pass | Verifies settings JSON path is absolute |
+| Docker daemon probe | ✅ Pass/skips | Real Docker probe skips when Docker is unavailable |
 | `test_default_app_state_is_dashboard` | ✅ Pass | Verifies default app state is Dashboard |
 | `test_storage_percentage_calculation` | ✅ Pass | Verifies usage_percent() clamping |
 

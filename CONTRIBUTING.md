@@ -1,73 +1,108 @@
 # Contributing to OxenDock
 
-Thank you for considering contributing to OxenDock! This project follows a
-solo-developer-friendly Git strategy with conventional commits.
+Thank you for helping make OxenDock a reliable, lightweight native container manager.
 
-## Development Workflow
+Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before participating.
 
-### 1. Branch Policy
-- Use feature/*, fix/*, perf/*, or release/* branches
-- Never force-push
-- Never rewrite published history
-- Use pull requests for substantial changes
+## Ways to Contribute
 
-### 2. Commit Policy (Conventional Commits)
-All commits must follow the format:
+- Fix bugs or improve Docker Engine integration.
+- Improve the egui interface and Windows experience.
+- Add tests for runtime, state, and Docker operations.
+- Improve documentation and release automation.
+- Report reproducible bugs with logs and environment details.
+
+## Before You Start
+
+- Search existing issues and pull requests.
+- Open an issue for a substantial feature or behavior change.
+- Keep pull requests focused on one coherent change.
+- Preserve unrelated user changes and existing behavior.
+- Never commit credentials, Docker auth, private keys, or generated binaries.
+
+## Development Setup
+
+```powershell
+git clone https://github.com/repo-tech/oxendock.git
+cd oxendock
+cargo check
+cargo run
+```
+
+Docker Desktop is required for daemon-backed tests and desktop verification.
+
+## Branching
+
+- `feature/*` - New functionality
+- `fix/*` - Bug fixes
+- `perf/*` - Performance improvements
+- `release/*` - Release preparation
+
+Do not force-push. Do not rewrite published history. Do not overwrite remote work.
+
+## Quality Gates
+
+Run every applicable check before opening a pull request:
+
+```powershell
+cargo fmt --all -- --check
+cargo check
+cargo test
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --release
+```
+
+Docker-dependent tests must skip gracefully when Docker is unavailable.
+
+## Commit Convention
+
+All commits use Conventional Commits:
+
 - `feat`: New functionality
 - `fix`: Bug fixes
 - `perf`: Performance improvements
-- `refactor`: Internal code restructuring
+- `refactor`: Internal restructuring
 - `docs`: Documentation
-- `test`: Testing changes
-- `build`: Build system changes
-- `ci`: CI/CD changes
+- `test`: Test changes
+- `build`: Build-system changes
+- `ci`: Workflow changes
 - `chore`: Maintenance
 - `style`: Formatting-only changes
-- `security`: Security-related fixes
+- `security`: Security fixes
 
-**Example commits:**
-- `feat(ui): finalize native dashboard foundation`
-- `fix(runtime): improve application shutdown handling`
-- `test(system): expand host monitoring coverage`
-- `docs: complete Phase 1 architecture documentation`
-- `ci: enforce Windows and Linux quality gates`
-- `build(release): prepare OxenDock alpha release`
+Examples:
 
-### 3. Code Standards
-- Run `cargo fmt --all -- --check` before committing
-- Run `cargo test` - all tests must pass
-- Run `cargo clippy -- -D warnings`
-- Never commit generated build artifacts
-- Never commit credentials, access tokens, or secrets
-- Never invent fake functionality or data
+```text
+feat(docker): add image removal support
+fix(ui): preserve Docker connection state during refresh
+docs: document Docker Desktop setup
+test(runtime): cover container command routing
+```
 
-### 4. Release Process
-- Follow `RELEASE_PROCESS.md` for alpha releases
-- Create annotated Git tags: `git tag -a v0.x.x -m "OxenDock v0.x.x"`
-- Push tag: `git push origin v0.x.x`
-- Verify GitHub Release and artifacts
+Include a `Co-authored-by` trailer when created through the Copilot workflow.
 
-### 5. Issue Guidelines
-- Use descriptive issue titles
-- Include reproduction steps for bugs
-- Specify OS and Rust version
-- Never request fake features or data
+## Pull Request Checklist
 
-## What to Work On
+- [ ] One focused change
+- [ ] Existing behavior preserved
+- [ ] No fake or hardcoded Docker data
+- [ ] Loading and error states handled
+- [ ] Tests added for new behavior
+- [ ] Formatting, check, test, clippy, and release build pass
+- [ ] Documentation and changelog updated when applicable
 
-### Current Focus (Phase 1)
-- Stabilize existing GUI foundation
-- Improve host system monitoring
-- Add unit tests
-- Polish UI and theming
+## Bug Reports
 
-### Planned (Phases 2-4)
-- Docker Engine API integration (Bollard)
-- Container CRUD operations
-- Image and volume management
-- Cloud registry integration
+Include:
 
-## Questions?
+1. OxenDock version
+2. Windows version and architecture
+3. Docker Desktop version
+4. Docker Engine status
+5. Reproduction steps
+6. Expected and actual behavior
+7. Relevant logs
 
-If you have questions, please open an issue on the GitHub repository
-or contact the maintainer directly.
+## Questions
+
+Open a GitHub issue or discussion for project-related questions.
