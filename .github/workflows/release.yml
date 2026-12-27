@@ -54,6 +54,10 @@ jobs:
         shell: pwsh
         run: choco install wixtoolset --yes --no-progress
 
+      - name: Install cargo-wix
+        shell: pwsh
+        run: cargo install cargo-wix --locked
+
       - name: Generate MSI
         shell: pwsh
         run: |

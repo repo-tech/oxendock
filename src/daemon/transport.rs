@@ -423,13 +423,12 @@ fn chrono_string() -> String {
 #[cfg(unix)]
 async fn is_socket_owned_by_daemon(path: &std::path::Path) -> bool {
     use tokio::net::UnixStream;
-    match tokio::time::timeout(
-        std::time::Duration::from_millis(500),
-        UnixStream::connect(path),
+    matches!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            UnixStream::connect(path),
+        )
+        .await,
+        Ok(Ok(_))
     )
-    .await
-    {
-        Ok(Ok(_)) => true,
-        _ => false,
-    }
 }
