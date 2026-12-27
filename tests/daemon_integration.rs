@@ -29,7 +29,13 @@ async fn daemon_protocol_round_trip() {
 
     let server_config = config.clone();
     let server = tokio::spawn(async move { transport::serve(server_config).await });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    for _ in 0..50 {
+        let client = DaemonClient::new(config.clone());
+        if client.request("health").await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 
     let client = DaemonClient::new(config);
     let health = client.request("health").await.expect("health request");
