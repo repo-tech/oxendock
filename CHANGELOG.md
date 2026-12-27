@@ -23,6 +23,7 @@
 - Added an accurate modern project README
 - Updated development and testing documentation
 - Refined CI checkout behavior for pushed commits
+- Added `docs/ARCHITECTURE.md` with verified runtime boundaries and the daemon backlog
 
 ## [0.1.0] - 2026-12-27
 

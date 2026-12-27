@@ -110,6 +110,14 @@ The release profile is configured for a small native binary; it does not require
 | Cloud Hub | UI foundation | Registry operations planned |
 | Volumes | UI foundation | Volume operations planned |
 
+### Runtime Boundary
+
+OxenDock 0.1.0 manages an existing Docker Engine through Bollard. It is not yet a
+replacement Docker Engine or an independent OCI runtime. A dedicated `oxendockd`
+daemon, WSL2 backend, Linux-native kernel runtime, OCI image engine, and
+Docker-compatible API server are future implementation phases documented in
+[ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Project Structure
 
 ```text
