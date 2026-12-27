@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="OxenDock application icon">
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#151923"/>
+  <path d="M56 68h144v28H84v104H56V68z" fill="#6C7BFF"/>
+  <path d="M104 96h96v92h-96V96zm28 28v36h40v-36h-40z" fill="#9DA7FF"/>
+  <path d="M172 56h28v28h-28z" fill="#61D095"/>
+</svg>

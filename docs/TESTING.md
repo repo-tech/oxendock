@@ -8,6 +8,17 @@ The project includes unit and integration coverage for application state,
 architecture boundaries, and Docker daemon availability.
 
 ```powershell
+
+### Daemon and IPC Tests
+
+```powershell
+cargo test --workspace
+cargo run --bin oxendockd
+cargo run --bin oxendock -- daemon status
+cargo run --bin oxendock -- version
+cargo run --bin oxendock -- info
+cargo run --bin oxendock -- daemon stop
+```powershell
 # Run all unit tests
 cargo test
 

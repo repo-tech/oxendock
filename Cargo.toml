@@ -1,6 +1,6 @@
 [package]
 name = "oxendock"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A lightweight, native Rust desktop container manager for Docker Desktop on Windows."
 authors = ["Himanshu Gupta"]
@@ -10,6 +10,18 @@ keywords = ["container", "desktop", "docker", "egui", "rust"]
 categories = ["gui", "system"]
 
 [workspace]
+
+[[bin]]
+name = "oxendock"
+path = "src/bin/oxendock.rs"
+
+[[bin]]
+name = "oxendockd"
+path = "src/bin/oxendockd.rs"
+
+[[bin]]
+name = "oxendock-desktop"
+path = "src/bin/oxendock-desktop.rs"
 
 [dependencies]
 # GUI framework (native desktop, no WebView / browser)
@@ -24,6 +36,8 @@ tokio = { version = "1", features = ["full"] }
 bollard = "0.22"
 futures-util = "0.3"
 sysinfo = "0.33"
+clap = { version = "4", features = ["derive"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 # Logging
 tracing = "0.1"
@@ -38,6 +52,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [dev-dependencies]
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.dev]
 # Fast iteration, reasonable debug info, incremental compilation

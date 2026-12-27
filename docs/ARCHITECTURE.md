@@ -18,6 +18,11 @@ Host metrics: sysinfo 0.33
 | Area | Status | Evidence |
 |---|---|---|
 | Native egui desktop UI | Implemented | `src/app.rs`, `src/ui/` |
+| Independent `oxendockd` daemon | Implemented | `src/bin/oxendockd.rs`, `src/daemon/` |
+| Named-pipe daemon IPC | Implemented and Windows-tested | `src/daemon/transport.rs` |
+| Unix socket daemon IPC | Implemented | Linux runner/host test pending |
+| `oxendock` daemon CLI | Implemented | `src/bin/oxendock.rs` |
+| Desktop daemon health state | Implemented | `src/runtime/`, `src/app.rs`, `src/ui/dashboard.rs` |
 | Host disk monitoring | Implemented | `src/system/disk.rs` |
 | JSON settings persistence | Implemented | `src/state/settings.rs` |
 | Async command/event runtime | Implemented | `src/runtime/` |
@@ -28,7 +33,7 @@ Host metrics: sysinfo 0.33
 | Image listing and pull API calls | Implemented | `src/runtime/executor.rs` |
 | Network list/connect/disconnect | Implemented | `src/runtime/executor.rs` |
 | Docker daemon | External dependency | Docker Desktop or another Docker-compatible engine |
-| Dedicated `oxendockd` daemon | Not implemented | No daemon crate or binary |
+| Dedicated `oxendockd` daemon | Implemented foundation | Health, version, info and shutdown protocol |
 | WSL2 backend | Not implemented | No WSL distribution lifecycle or bridge |
 | OCI image engine | Not implemented | No manifest, registry, digest, or layer subsystem |
 | Native Linux runtime | Not implemented | No namespaces, cgroups, overlayfs, or seccomp |

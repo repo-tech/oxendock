@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 128" role="img" aria-label="OxenDock logo">
+  <rect width="128" height="128" rx="28" fill="#151923"/>
+  <path d="M28 34h72v14H42v52H28V34z" fill="#6C7BFF"/>
+  <path d="M52 48h48v46H52V48zm14 14v18h20V62H66z" fill="#9DA7FF"/>
+  <path d="M86 28h14v14H86z" fill="#61D095"/>
+  <text x="152" y="76" fill="#F4F6FB" font-family="Segoe UI,Arial,sans-serif" font-size="44" font-weight="700">OXENDOCK</text>
+  <text x="154" y="102" fill="#9BA5B7" font-family="Segoe UI,Arial,sans-serif" font-size="16" letter-spacing="2">NATIVE CONTAINER TOOLS</text>
+</svg>

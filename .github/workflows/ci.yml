@@ -10,7 +10,7 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  windows-build:
     runs-on: windows-latest
 
     steps:
@@ -50,3 +50,38 @@ jobs:
 
       - name: Build Windows release
         run: cargo build --release
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: choco install wixtoolset --yes --no-progress
+
+      - name: Generate MSI
+        shell: pwsh
+        run: |
+          $env:WIX = "${env:ProgramFiles(x86)}\WiX Toolset v3.14"
+          cargo wix --no-build --nocapture -o target\wix\OxenDock-0.2.0-windows-x64.msi
+
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        shell: bash
+        run: |
+          git init
+          git remote add origin https://github.com/repo-tech/oxendock.git
+          git fetch --depth=1 origin main
+          git reset --hard origin/main
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Cargo check
+        run: cargo check --workspace
+      - name: Run tests
+        run: cargo test --workspace
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Build Linux release
+        run: cargo build --release --workspace

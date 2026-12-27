@@ -3,11 +3,17 @@
 //! Shows aggregate cards with honest state when no container engine is
 //! configured, plus a getting-started section.
 
+use crate::runtime::events::Command;
 use crate::state::app_state::{AppState, EngineStatus};
 use crate::system::disk::format_bytes;
 use crate::ui::theme;
+use tokio::sync::mpsc;
 
-pub fn render_dashboard(ui: &mut egui::Ui, state: &AppState) {
+pub fn render_dashboard(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    command_tx: &mpsc::UnboundedSender<Command>,
+) {
     ui.heading("Dashboard");
     ui.add_space(8.0);
 
@@ -68,7 +74,54 @@ pub fn render_dashboard(ui: &mut egui::Ui, state: &AppState) {
                 engine_hint(state),
                 engine_color(state),
             );
+            let daemon_label = match &state.daemon_status {
+                crate::daemon::DaemonStatus::Connected => "Connected",
+                crate::daemon::DaemonStatus::Connecting => "Connecting",
+                crate::daemon::DaemonStatus::Disconnected => "Stopped",
+                crate::daemon::DaemonStatus::Error(_) => "Unavailable",
+            };
+            metric_card(
+                ui,
+                "OxenDock Daemon",
+                daemon_label,
+                daemon_subtitle(state),
+                daemon_color(state),
+            );
         });
+
+    ui.add_space(16.0);
+    separator(ui);
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Daemon").strong());
+        if ui.button("Start").clicked() {
+            let _ = command_tx.send(Command::StartDaemon);
+        }
+        if ui.button("Stop").clicked() {
+            let _ = command_tx.send(Command::StopDaemon);
+        }
+        if ui.button("Refresh").clicked() {
+            let _ = command_tx.send(Command::RefreshDaemon);
+        }
+    });
+    if let Some(info) = &state.daemon_info {
+        ui.label(
+            egui::RichText::new(format!(
+                "{} {} · {}",
+                info.get("os")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown"),
+                info.get("architecture")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown"),
+                info.get("ipc_transport")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown")
+            ))
+            .small()
+            .color(theme::muted_fg()),
+        );
+    }
 
     ui.add_space(16.0);
     separator(ui);
@@ -146,6 +199,24 @@ fn engine_color(state: &AppState) -> egui::Color32 {
         EngineStatus::Connected => theme::ok_color(),
         EngineStatus::NotConfigured | EngineStatus::Connecting => theme::warn_color(),
         EngineStatus::Degraded | EngineStatus::Disconnected(_) => theme::error_color(),
+    }
+}
+
+fn daemon_subtitle(state: &AppState) -> &'static str {
+    match &state.daemon_status {
+        crate::daemon::DaemonStatus::Connected => "IPC health verified",
+        crate::daemon::DaemonStatus::Connecting => "polling daemon",
+        crate::daemon::DaemonStatus::Disconnected => "not currently reachable",
+        crate::daemon::DaemonStatus::Error(_) => "check daemon logs",
+    }
+}
+
+fn daemon_color(state: &AppState) -> egui::Color32 {
+    match &state.daemon_status {
+        crate::daemon::DaemonStatus::Connected => theme::ok_color(),
+        crate::daemon::DaemonStatus::Connecting => theme::warn_color(),
+        crate::daemon::DaemonStatus::Disconnected => theme::muted_fg(),
+        crate::daemon::DaemonStatus::Error(_) => theme::error_color(),
     }
 }
 

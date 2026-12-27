@@ -3,6 +3,7 @@
 //! A single, long-lived runtime owns all background work. The UI never creates
 //! a runtime and never performs blocking I/O.
 
+use crate::daemon::{DaemonClient, DaemonConfig, DaemonStatus};
 use crate::docker::DockerService;
 use crate::runtime::events::{Command, Event};
 use crate::state::app_state::EngineStatus;
@@ -110,6 +111,122 @@ impl Runtime {
             let mut docker: Option<DockerService> = None;
             while let Some(cmd) = command_rx.recv().await {
                 match cmd {
+                    Command::RefreshDaemon => {
+                        let _ = event_tx.send(Event::DaemonConnectionChanged(DaemonStatus::Connecting));
+                        match DaemonConfig::from_environment() {
+                            Ok(config) => {
+                                let client = DaemonClient::new(config);
+                                match client.request("health").await {
+                                    Ok(response) if response.success => {
+                                        let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                            DaemonStatus::Connected,
+                                        ));
+                                        if let Ok(info_response) = client.request("info").await
+                                            && info_response.success
+                                            && let Some(result) = info_response.result
+                                        {
+                                            let _ = event_tx.send(Event::DaemonInfo(result));
+                                        }
+                                    }
+                                    Ok(response) => {
+                                        let detail = response
+                                            .error
+                                            .map(|error| format!("{}: {}", error.code, error.message))
+                                            .unwrap_or_else(|| "daemon request failed".into());
+                                        let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                            DaemonStatus::Error(detail),
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                            DaemonStatus::Disconnected,
+                                        ));
+                                        tracing::debug!("daemon unavailable: {error}");
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                    DaemonStatus::Error(error),
+                                ));
+                            }
+                        }
+                    }
+                    Command::StartDaemon => {
+                        let config = match DaemonConfig::from_environment() {
+                            Ok(config) => config,
+                            Err(error) => {
+                                let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                    DaemonStatus::Error(error),
+                                ));
+                                continue;
+                            }
+                        };
+                        let daemon_path = if let Ok(current) = std::env::current_exe() {
+                            current.parent().map_or_else(
+                                || std::path::PathBuf::from("oxendockd"),
+                                |parent| {
+                                    #[cfg(windows)]
+                                    {
+                                        let candidate = parent.join("oxendockd.exe");
+                                        if candidate.is_file() { candidate } else { std::path::PathBuf::from("oxendockd.exe") }
+                                    }
+                                    #[cfg(not(windows))]
+                                    {
+                                        let candidate = parent.join("oxendockd");
+                                        if candidate.is_file() { candidate } else { std::path::PathBuf::from("oxendockd") }
+                                    }
+                                },
+                            )
+                        } else {
+                            #[cfg(windows)]
+                            { std::path::PathBuf::from("oxendockd.exe") }
+                            #[cfg(not(windows))]
+                            { std::path::PathBuf::from("oxendockd") }
+                        };
+                        let mut command = std::process::Command::new(daemon_path);
+                        command.env("OXENDOCK_IPC_ENDPOINT", &config.endpoint);
+                        command.env("OXENDOCK_DATA_DIR", &config.data_dir);
+                        match command.spawn() {
+                            Ok(_) => {
+                                let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                    DaemonStatus::Connecting,
+                                ));
+                            }
+                            Err(error) => {
+                                let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                    DaemonStatus::Error(format!("could not start daemon: {error}")),
+                                ));
+                            }
+                        }
+                    }
+                    Command::StopDaemon => {
+                        if let Ok(config) = DaemonConfig::from_environment() {
+                            let client = DaemonClient::new(config);
+                            match client.request("shutdown").await {
+                                Ok(response) if response.success => {
+                                    let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                        DaemonStatus::Disconnected,
+                                    ));
+                                }
+                                Ok(response) => {
+                                    let detail = response
+                                        .error
+                                        .map(|error| format!("{}: {}", error.code, error.message))
+                                        .unwrap_or_else(|| "daemon shutdown failed".into());
+                                    let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                        DaemonStatus::Error(detail),
+                                    ));
+                                }
+                                Err(error) => {
+                                    let _ = event_tx.send(Event::DaemonConnectionChanged(
+                                        DaemonStatus::Disconnected,
+                                    ));
+                                    tracing::debug!("daemon shutdown failed: {error}");
+                                }
+                            }
+                        }
+                    }
                     Command::ConnectDocker => {
                         let _ = event_tx.send(Event::from(EngineStatus::Connecting));
                         match DockerService::connect() {

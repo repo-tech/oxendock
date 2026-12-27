@@ -13,6 +13,9 @@ pub enum Command {
     ConnectDocker,
     StartDockerDesktop,
     InstallDockerDesktop,
+    RefreshDaemon,
+    StartDaemon,
+    StopDaemon,
     /// Request a graceful shutdown of the background runtime.
     Shutdown,
     /// Docker-related commands
@@ -43,6 +46,8 @@ pub enum Event {
     SystemInformationUpdated(DiskInfo),
     /// Engine connection status changed.
     EngineConnectionChanged(EngineStatus),
+    DaemonConnectionChanged(crate::daemon::transport::DaemonStatus),
+    DaemonInfo(serde_json::Value),
     /// A background operation failed.
     OperationFailed(String),
     /// Docker-related events

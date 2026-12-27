@@ -50,26 +50,48 @@ jobs:
       - name: Build Windows release
         run: cargo build --release
 
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: choco install wixtoolset --yes --no-progress
+
+      - name: Generate MSI
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $env:WIX = "${env:ProgramFiles(x86)}\WiX Toolset v3.14"
+          $msi = "OxenDock-Setup-$tag-x64.msi"
+          cargo wix --no-build --nocapture -o $msi
+
       - name: Prepare release artifact
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $source = if (Test-Path "target\release\oxendock.exe") {
-            "target\release\oxendock.exe"
-          } elseif (Test-Path "target\x86_64-pc-windows-gnu\release\oxendock.exe") {
-            "target\x86_64-pc-windows-gnu\release\oxendock.exe"
+          $source = if (Test-Path "target\release\oxendock-desktop.exe") {
+            "target\release\oxendock-desktop.exe"
+          } elseif (Test-Path "target\x86_64-pc-windows-gnu\release\oxendock-desktop.exe") {
+            "target\x86_64-pc-windows-gnu\release\oxendock-desktop.exe"
           } else {
-            throw "OxenDock release executable was not found"
+            throw "OxenDock desktop executable was not found"
           }
           $artifact = "OxenDock-$tag-windows-x86_64.exe"
           Copy-Item $source $artifact -Force
           $checksum = (Get-FileHash $artifact -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path "$artifact.sha256" -Value "$checksum  $artifact"
 
+          $msi = "OxenDock-Setup-$tag-x64.msi"
+          if (-not (Test-Path $msi)) {
+            throw "OxenDock MSI was not generated"
+          }
+          $msiChecksum = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "$msi.sha256" -Value "$msiChecksum  $msi"
+
       - name: Generate SHA-256 checksums
         run: |
           if (-not (Test-Path "OxenDock-${{ github.ref_name }}-windows-x86_64.exe.sha256")) {
             throw "Release checksum was not generated"
+          }
+          if (-not (Test-Path "OxenDock-Setup-${{ github.ref_name }}-x64.msi.sha256")) {
+            throw "MSI checksum was not generated"
           }
 
       - name: Create GitHub Release
@@ -80,5 +102,7 @@ jobs:
           files: |
             OxenDock-${{ github.ref_name }}-windows-x86_64.exe
             OxenDock-${{ github.ref_name }}-windows-x86_64.exe.sha256
+            OxenDock-Setup-${{ github.ref_name }}-x64.msi
+            OxenDock-Setup-${{ github.ref_name }}-x64.msi.sha256
           draft: false
           prerelease: false

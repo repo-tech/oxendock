@@ -28,6 +28,17 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &AppState) {
             );
             let (color, label) = engine_status_row(&state.engine_status);
             ui.label(egui::RichText::new(label).strong().color(color));
+            let daemon_color = match &state.daemon_status {
+                crate::daemon::DaemonStatus::Connected => theme::ok_color(),
+                crate::daemon::DaemonStatus::Connecting => theme::warn_color(),
+                crate::daemon::DaemonStatus::Disconnected => theme::muted_fg(),
+                crate::daemon::DaemonStatus::Error(_) => theme::error_color(),
+            };
+            ui.label(
+                egui::RichText::new(state.daemon_status.label())
+                    .small()
+                    .color(daemon_color),
+            );
         });
 
         // Column 2: disk usage.

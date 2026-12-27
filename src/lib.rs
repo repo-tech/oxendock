@@ -8,6 +8,7 @@ pub mod app;
 pub mod cloud;
 pub mod config;
 pub mod constants;
+pub mod daemon;
 pub mod docker;
 pub mod runtime;
 pub mod state;

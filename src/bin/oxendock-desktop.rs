@@ -1,8 +1,4 @@
-//! Application entry point.
-//!
-//! Creates a single background Tokio runtime, loads settings, builds the
-//! egui/eframe native window, and shuts the runtime down when the window
-//! closes. No blocking work is performed on the UI thread.
+//! OxenDock desktop entry point.
 
 use eframe::egui;
 use oxendock::app::OxenDockApp;
@@ -20,19 +16,20 @@ fn main() -> anyhow::Result<()> {
 
     tracing::info!("starting OxenDock v{}", constants::APP_VERSION);
 
-    // One long-lived runtime owns all background work.
     let (runtime, event_rx) = Runtime::new()?;
     let command_tx = runtime.command_tx();
-
-    // Load persisted settings and build initial application state.
     let settings = Settings::load();
     let state = AppState::new(settings);
-
     let title = format!("{} v{}", constants::APP_NAME, constants::APP_VERSION);
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+        "../../assets/branding/oxendock-icon-256.png"
+    ))
+    .unwrap_or_default();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(&title)
+            .with_icon(icon)
             .with_min_inner_size([constants::WINDOW_MIN_WIDTH, constants::WINDOW_MIN_HEIGHT])
             .with_inner_size([
                 constants::WINDOW_DEFAULT_WIDTH,
@@ -53,8 +50,6 @@ fn main() -> anyhow::Result<()> {
 
     eframe::run_native(&title, options, Box::new(app_builder))
         .map_err(|e| anyhow::anyhow!("eframe error: {e}"))?;
-
-    // Window closed: shut down the runtime and wait for background tasks.
     runtime.shutdown();
     tracing::info!("OxenDock shut down cleanly");
     Ok(())

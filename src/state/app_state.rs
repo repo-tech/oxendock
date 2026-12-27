@@ -124,6 +124,8 @@ pub struct AppState {
     pub pull_repository: String,
     pub pull_tag: String,
     pub network_container: String,
+    pub daemon_status: crate::daemon::DaemonStatus,
+    pub daemon_info: Option<serde_json::Value>,
 }
 
 impl AppState {
@@ -147,6 +149,8 @@ impl AppState {
             pull_repository: "hello-world".into(),
             pull_tag: "latest".into(),
             network_container: String::new(),
+            daemon_status: crate::daemon::DaemonStatus::Disconnected,
+            daemon_info: None,
         }
     }
 

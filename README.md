@@ -3,13 +3,13 @@
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-0.1.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
 [![GitHub Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases&sort=semver)](https://github.com/repo-tech/oxendock/releases/latest)
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
-> Current version: **0.1.0 Alpha**
+> Current version: **0.2.0 Alpha**
 >
 > OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
 
@@ -51,6 +51,9 @@
 - JSON application settings
 - Friendly loading, disconnected, and error states
 - No simulated containers, images, networks, or disk metrics
+- Independent `oxendockd` daemon with health/version/info/shutdown protocol
+- Platform-native named-pipe and Unix socket IPC foundation
+- `oxendock` CLI for daemon start, status, stop, version, and info
 
 ## Docker Requirements
 

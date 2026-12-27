@@ -24,6 +24,13 @@ pub fn render_sidebar(
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
+                    ui.add(
+                        egui::Image::from_bytes(
+                            "bytes://oxendock-mark.png",
+                            include_bytes!("../../assets/branding/oxendock-icon-256.png"),
+                        )
+                        .max_size(egui::vec2(48.0, 48.0)),
+                    );
                     ui.label(
                         egui::RichText::new("OXENDOCK")
                             .strong()

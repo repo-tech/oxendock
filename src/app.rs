@@ -36,6 +36,7 @@ impl OxenDockApp {
     pub fn initialize(&mut self) {
         // Kick off an initial asynchronous system information refresh.
         let _ = self.command_tx.send(Command::RefreshSystemInformation);
+        let _ = self.command_tx.send(Command::RefreshDaemon);
         let _ = self.command_tx.send(Command::ConnectDocker);
         self.state.containers_loading = true;
         self.state.images_loading = true;
@@ -100,6 +101,12 @@ impl OxenDockApp {
                     tracing::debug!("engine connection changed: {:?}", status.label());
                     self.state.set_engine_status(status);
                 }
+                Event::DaemonConnectionChanged(status) => {
+                    self.state.daemon_status = status;
+                }
+                Event::DaemonInfo(info) => {
+                    self.state.daemon_info = Some(info);
+                }
                 Event::OperationFailed(message) => {
                     tracing::warn!("background operation failed: {}", message);
                     self.state.set_system_refreshing(false);
@@ -163,6 +170,7 @@ impl OxenDockApp {
         if due {
             self.state.set_system_refreshing(true);
             let _ = self.command_tx.send(Command::RefreshSystemInformation);
+            let _ = self.command_tx.send(Command::RefreshDaemon);
             self.last_system_refresh = Some(Instant::now());
             ctx.request_repaint();
         }
@@ -171,7 +179,7 @@ impl OxenDockApp {
     /// Render the page currently selected in the navigation state.
     fn render_current_page(&mut self, ui: &mut egui::Ui) {
         match self.state.page {
-            Page::Dashboard => ui::dashboard::render_dashboard(ui, &self.state),
+            Page::Dashboard => ui::dashboard::render_dashboard(ui, &self.state, &self.command_tx),
             Page::Containers => {
                 ui::containers::render_containers(ui, &mut self.state, &self.command_tx)
             }

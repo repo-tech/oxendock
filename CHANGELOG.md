@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- Independent `oxendockd` daemon executable
+- Versioned named-pipe and Unix socket IPC protocol
+- `oxendock daemon start/status/stop`, `version`, and `info` CLI commands
+- Desktop daemon connection polling and real daemon status cards
+- Original OxenDock SVG/PNG/ICO branding assets
+- Windows MSI source with shortcuts and stable upgrade identity
+- Windows and Linux CI jobs
 - Real Docker Engine connection and Windows named-pipe discovery
 - Docker container lifecycle, inspect, and log operations
 - Docker image listing and pull progress

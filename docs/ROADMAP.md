@@ -20,6 +20,20 @@ Version 0.1.0 is a Docker Engine API client. It does not include `oxendockd`,
 OCI image execution, Linux kernel isolation, or a Docker-compatible API server.
 These become separate implementation milestones.
 
+## Phase 1 (In Progress) - Daemon Foundation
+
+- Independent `oxendockd` executable: implemented
+- Typed configuration and tracing: implemented
+- Versioned JSON protocol: implemented
+- Windows named-pipe IPC: implemented and locally tested
+- Unix socket IPC: implemented; Linux runner verification pending
+- CLI daemon start/status/stop/version/info: implemented
+- Desktop daemon polling and status: implemented
+- Original brand assets and window icon: implemented
+- Windows MSI source and CI packaging: workflow implemented; local MSI install validation blocked without elevation
+
+Phase 1 is not ready for a release tag until MSI build/install/uninstall/upgrade evidence is available from a suitable Windows runner or local elevated environment.
+
 ## Phase 0 (Complete) - Repository Audit
 
 - Architecture and subsystem boundaries documented.
