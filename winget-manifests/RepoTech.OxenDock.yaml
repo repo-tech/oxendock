@@ -1,0 +1,36 @@
+PackageIdentifier: RepoTech.OxenDock
+PackageVersion: 0.2.0
+PackageLocale: en-US
+Publisher: Himanshu Gupta
+PublisherUrl: https://github.com/repo-tech
+PackageName: OxenDock
+PackageUrl: https://github.com/repo-tech/oxendock
+License: MIT
+LicenseUrl: https://github.com/repo-tech/oxendock/blob/main/LICENSE
+ShortDescription: Lightweight native Rust desktop container manager for Docker Desktop on Windows
+Description: |
+  OxenDock is a lightweight native Rust desktop container manager for Docker Desktop on Windows.
+  It provides container lifecycle controls, image and network management, real Docker Engine status,
+  a dedicated OxenDock daemon, and a native egui desktop interface.
+Tags:
+  - docker
+  - container
+  - rust
+  - egui
+  - desktop
+  - windows
+ManifestType: singleton
+ManifestVersion: 1.6.0
+MinimumOSVersion: 10.0.19045.0
+InstallerType: msi
+Scope: machine
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/repo-tech/oxendock/releases/download/v0.2.0/OxenDock-Setup-v0.2.0-x64.msi
+    InstallerSha256: 7e83d8454dc1088421caf4e18bdf867192a7f32f760bb264b01ee56e75ac83c3
+    UpgradeBehavior: install
+    ProductCode: '{7F7F0A7E-0A84-4A74-9E5C-9A8B61F4E6A1}'

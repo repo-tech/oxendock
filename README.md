@@ -18,10 +18,13 @@
 | Channel | Version | Download |
 |---|---|---|
 | Latest release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
-| Windows Package Manager | `v0.2.0` | `winget install --id RepoTech.OxenDock --exact --source winget` |
+| Windows Package Manager | `v0.2.0` | Manifest prepared; submission to the Winget community repository is pending |
 | Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
 
 ### Winget
+
+The Winget manifest is prepared and validated. It becomes available only after the
+manifest pull request is submitted to and merged in the Microsoft `winget-pkgs` repository.
 
 ```powershell
 winget install --exact --id RepoTech.OxenDock --source winget
