@@ -4,7 +4,9 @@
 
 | Version | Supported | Notes |
 |---------|-----------|-------|
-| 0.1.0 | :white_check_mark: | Docker Desktop integration under active development |
+| 0.2.0 | :white_check_mark: | Latest published release |
+
+Version 0.3.0 is a release candidate under validation and is not published yet.
 
 ## Reporting Vulnerabilities
 

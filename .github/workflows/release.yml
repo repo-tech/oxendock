@@ -13,16 +13,25 @@ jobs:
 
     steps:
       - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Verify release tag and source version
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $archive = Join-Path $env:RUNNER_TEMP "oxendock-$tag.zip"
-          Invoke-WebRequest "https://github.com/repo-tech/oxendock/archive/refs/tags/$tag.zip" -OutFile $archive
-          $extract = Join-Path $env:RUNNER_TEMP "oxendock-$tag"
-          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-          Expand-Archive $archive -DestinationPath $extract -Force
-          $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
-          Get-ChildItem -LiteralPath $source.FullName -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
+          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object { $_.name -eq "oxendock" } | Select-Object -First 1).version
+          if ($tag -ne "v$version") {
+            throw "Release tag $tag does not match Cargo package version $version"
+          }
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release tag commit is not contained in origin/main"
+          }
 
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -39,16 +48,16 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Cargo check
-        run: cargo check
+        run: cargo check --workspace
 
       - name: Run tests
-        run: cargo test
+        run: cargo test --workspace --all-targets
 
       - name: Run clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Build Windows release
-        run: cargo build --release
+        run: cargo build --release --workspace
 
       - name: Install WiX Toolset
         shell: pwsh

@@ -3,21 +3,22 @@
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-0.2.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
 [![GitHub Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases&sort=semver)](https://github.com/repo-tech/oxendock/releases/latest)
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
-> Current version: **0.2.0 Alpha**
+> Source version: **0.3.0 Release Candidate** (release validation pending; not published)
 >
-> OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
+> OxenDock is under active development. Docker Desktop is recommended on Windows;
+> live Engine compatibility must be verified for each release.
 
 ## Download OxenDock
 
 | Channel | Version | Download |
 |---|---|---|
-| Latest release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
+| Latest published release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
 | Windows Package Manager | `v0.2.0` | Manifest prepared; submission to the Winget community repository is pending |
 | Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
 
@@ -133,11 +134,11 @@ The release profile is configured for a small native binary; it does not require
 
 ### Runtime Boundary
 
-OxenDock 0.1.0 manages an existing Docker Engine through Bollard. It is not yet a
-replacement Docker Engine or an independent OCI runtime. A dedicated `oxendockd`
-daemon, WSL2 backend, Linux-native kernel runtime, OCI image engine, and
-Docker-compatible API server are future implementation phases documented in
-[ARCHITECTURE.md](docs/ARCHITECTURE.md).
+OxenDock 0.3.0 manages an existing Docker Engine through Bollard; it is not a
+replacement Docker Engine or an independent OCI runtime. The `oxendockd` process
+provides a separate local IPC service, not an OCI runtime. A WSL2 backend,
+Linux-native kernel runtime, OCI image engine, and Docker-compatible API server
+remain future work documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Project Structure
 
