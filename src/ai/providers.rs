@@ -30,6 +30,13 @@ fn with_gemini_api_key(req: reqwest::RequestBuilder, api_key: &str) -> reqwest::
     req.header("x-goog-api-key", api_key)
 }
 
+fn redact_api_key(message: String, api_key: Option<&str>) -> String {
+    match api_key.filter(|key| !key.is_empty()) {
+        Some(key) => message.replace(key, "[REDACTED]"),
+        None => message,
+    }
+}
+
 /// Probe local Ollama (`http://127.0.0.1:11434/api/tags`) and return discovered model names.
 pub async fn detect_ollama_models(endpoint: &str) -> Result<Vec<String>, String> {
     let base = endpoint.trim().trim_end_matches('/');
@@ -429,12 +436,16 @@ where
                 let body = resp.text().await.map_err(|e| {
                     format!("Ollama error ({status}); failed to read error body: {e}")
                 })?;
-                return Err(format!("Ollama error ({status}): {body}"));
+                return Err(format!(
+                    "Ollama error ({status}): {}",
+                    redact_api_key(body, None)
+                ));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
             let mut process_line = |line: String| -> Result<bool, String> {
-                let (delta, tokens, done) = parse_ollama_ndjson_line(&line)?;
+                let (delta, tokens, done) =
+                    parse_ollama_ndjson_line(&line).map_err(|error| redact_api_key(error, None))?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -483,19 +494,26 @@ where
             if let Some(key) = api_key.filter(|k| !k.is_empty()) {
                 req = req.bearer_auth(key);
             }
-            let resp = req.send().await.map_err(|e| e.to_string())?;
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| format!("{} request failed: {e}", profile.kind.label()))?;
             let status = resp.status();
             if !status.is_success() {
                 let body = resp
                     .text()
                     .await
                     .map_err(|e| format!("API error ({status}); failed to read error body: {e}"))?;
-                return Err(format!("API error ({status}): {body}"));
+                return Err(format!(
+                    "API error ({status}): {}",
+                    redact_api_key(body, api_key)
+                ));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
             let mut process_line = |line: String| -> Result<bool, String> {
-                let (delta, tokens, done) = parse_openai_sse_line(&line)?;
+                let (delta, tokens, done) =
+                    parse_openai_sse_line(&line).map_err(|error| redact_api_key(error, api_key))?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -507,7 +525,8 @@ where
             };
             let mut done = false;
             while let Some(item) = stream.next().await {
-                let chunk = item.map_err(|e| format!("Stream error: {e}"))?;
+                let chunk =
+                    item.map_err(|e| format!("{} stream error: {e}", profile.kind.label()))?;
                 for line in buf.push(&chunk) {
                     if process_line(line)? {
                         done = true;
@@ -545,18 +564,22 @@ where
                 }))
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("Anthropic request failed: {e}"))?;
             let status = resp.status();
             if !status.is_success() {
                 let body = resp.text().await.map_err(|e| {
                     format!("Anthropic error ({status}); failed to read error body: {e}")
                 })?;
-                return Err(format!("Anthropic error ({status}): {body}"));
+                return Err(format!(
+                    "Anthropic error ({status}): {}",
+                    redact_api_key(body, Some(key))
+                ));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
             let mut process_line = |line: String| -> Result<bool, String> {
-                let (delta, tokens, done) = parse_anthropic_sse_line(&line)?;
+                let (delta, tokens, done) = parse_anthropic_sse_line(&line)
+                    .map_err(|error| redact_api_key(error, Some(key)))?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -607,18 +630,22 @@ where
                 }))
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("Gemini request failed: {e}"))?;
             let status = resp.status();
             if !status.is_success() {
                 let body = resp.text().await.map_err(|e| {
                     format!("Gemini error ({status}); failed to read error body: {e}")
                 })?;
-                return Err(format!("Gemini error ({status}): {body}"));
+                return Err(format!(
+                    "Gemini error ({status}): {}",
+                    redact_api_key(body, Some(key))
+                ));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
             let mut process_line = |line: String| -> Result<bool, String> {
-                let (delta, tokens, done) = parse_gemini_sse_line(&line)?;
+                let (delta, tokens, done) = parse_gemini_sse_line(&line)
+                    .map_err(|error| redact_api_key(error, Some(key)))?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -653,6 +680,13 @@ where
                 return Err("Gemini stream ended without a final finishReason.".into());
             }
         }
+    }
+
+    if full_text.trim().is_empty() {
+        return Err(format!(
+            "{} returned an empty response.",
+            profile.kind.label()
+        ));
     }
 
     let (clean_text, proposed_action) = extract_proposed_action(&full_text);
@@ -851,6 +885,169 @@ mod tests {
     use super::{
         AiProfile, AiProviderKind, StreamLineBuffer, send_chat_streaming, with_gemini_api_key,
     };
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+        task::JoinHandle,
+    };
+
+    const MOCK_API_KEY: &str = "test-key-must-never-be-echoed";
+    const PROVIDERS: [AiProviderKind; 4] = [
+        AiProviderKind::Ollama,
+        AiProviderKind::OpenAi,
+        AiProviderKind::Anthropic,
+        AiProviderKind::Gemini,
+    ];
+
+    fn test_profile(kind: AiProviderKind, endpoint: String) -> AiProfile {
+        AiProfile {
+            id: "stream-test".into(),
+            label: "Stream test".into(),
+            kind,
+            endpoint,
+            model: "test-model".into(),
+            has_api_key: kind.requires_api_key(),
+        }
+    }
+
+    fn content_type(kind: AiProviderKind) -> &'static str {
+        match kind {
+            AiProviderKind::Ollama => "application/x-ndjson",
+            _ => "text/event-stream",
+        }
+    }
+
+    fn complete_body(kind: AiProviderKind) -> &'static str {
+        match kind {
+            AiProviderKind::Ollama => {
+                "{\"message\":{\"content\":\"hello\"},\"done\":false}\n{\"done\":true,\"eval_count\":3}\n"
+            }
+            AiProviderKind::OpenAi => {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}],\"usage\":null}\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":3}}\ndata: [DONE]\n"
+            }
+            AiProviderKind::Anthropic => {
+                "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hello\"}}\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\ndata: {\"type\":\"message_stop\"}\n"
+            }
+            AiProviderKind::Gemini => {
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"totalTokenCount\":3}}\n"
+            }
+            AiProviderKind::OpenAiCompatible => unreachable!(),
+        }
+    }
+
+    fn incomplete_body(kind: AiProviderKind) -> &'static str {
+        match kind {
+            AiProviderKind::Ollama => "{\"message\":{\"content\":\"partial\"},\"done\":false}\n",
+            AiProviderKind::OpenAi => {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n"
+            }
+            AiProviderKind::Anthropic => {
+                "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"partial\"}}\n"
+            }
+            AiProviderKind::Gemini => {
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}\n"
+            }
+            AiProviderKind::OpenAiCompatible => unreachable!(),
+        }
+    }
+
+    fn empty_complete_body(kind: AiProviderKind) -> &'static str {
+        match kind {
+            AiProviderKind::Ollama => "{\"done\":true}\n",
+            AiProviderKind::OpenAi => "data: [DONE]\n",
+            AiProviderKind::Anthropic => "data: {\"type\":\"message_stop\"}\n",
+            AiProviderKind::Gemini => "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n",
+            AiProviderKind::OpenAiCompatible => unreachable!(),
+        }
+    }
+
+    fn malformed_body(kind: AiProviderKind) -> &'static str {
+        match kind {
+            AiProviderKind::Ollama => "not-json\n",
+            _ => "data: {broken json}\n",
+        }
+    }
+
+    fn in_band_error_body(kind: AiProviderKind) -> String {
+        match kind {
+            AiProviderKind::Ollama => "{\"error\":\"provider rejected request\"}\n".into(),
+            AiProviderKind::OpenAi => format!(
+                "data: {{\"error\":{{\"message\":\"provider rejected request {MOCK_API_KEY}\"}}}}\n"
+            ),
+            AiProviderKind::Anthropic => format!(
+                "data: {{\"type\":\"error\",\"error\":{{\"message\":\"provider rejected request {MOCK_API_KEY}\"}}}}\n"
+            ),
+            AiProviderKind::Gemini => format!(
+                "data: {{\"error\":{{\"message\":\"provider rejected request {MOCK_API_KEY}\"}}}}\n"
+            ),
+            AiProviderKind::OpenAiCompatible => unreachable!(),
+        }
+    }
+
+    fn http_response(status: &str, content_type: &str, body: &[u8]) -> Vec<u8> {
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        [headers.as_bytes(), body].concat()
+    }
+
+    async fn read_http_request(socket: &mut TcpStream) -> Vec<u8> {
+        let mut request = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let count = socket.read(&mut chunk).await.unwrap();
+            if count == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..count]);
+            let Some(header_end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if request.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+        request
+    }
+
+    async fn start_response_server(response: Vec<u8>) -> (String, JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut socket).await;
+            socket.write_all(&response).await.unwrap();
+            request
+        });
+        (format!("http://{address}"), server)
+    }
+
+    async fn invoke_with_body(
+        kind: AiProviderKind,
+        body: &[u8],
+    ) -> (Result<super::AiReply, String>, String, Vec<String>) {
+        let (endpoint, server) =
+            start_response_server(http_response("200 OK", content_type(kind), body)).await;
+        let profile = test_profile(kind, endpoint);
+        let key = kind.requires_api_key().then_some(MOCK_API_KEY);
+        let mut chunks = Vec::new();
+        let result = send_chat_streaming(&profile, key, "test prompt", None, |chunk| {
+            chunks.push(chunk)
+        })
+        .await;
+        let request = String::from_utf8_lossy(&server.await.unwrap()).into_owned();
+        (result, request, chunks)
+    }
 
     #[test]
     fn gemini_api_key_is_not_in_the_request_url() {
@@ -928,5 +1125,185 @@ mod tests {
                 .unwrap_err()
                 .contains("ended before the final done event")
         );
+    }
+
+    #[tokio::test]
+    async fn all_providers_stream_incrementally_and_finish_successfully() {
+        for kind in PROVIDERS {
+            let (result, _, chunks) = invoke_with_body(kind, complete_body(kind).as_bytes()).await;
+            let reply = result.unwrap();
+            assert_eq!(reply.text, "hello");
+            assert!(reply.token_info.is_some());
+            assert_eq!(chunks.join(""), "hello");
+        }
+    }
+
+    #[tokio::test]
+    async fn gemini_uses_native_sse_endpoint_and_header_auth() {
+        let (result, request, chunks) = invoke_with_body(
+            AiProviderKind::Gemini,
+            complete_body(AiProviderKind::Gemini).as_bytes(),
+        )
+        .await;
+
+        assert_eq!(result.unwrap().text, "hello");
+        assert_eq!(chunks, vec!["hello"]);
+        let request_line = request.lines().next().unwrap_or_default();
+        assert!(request_line.contains("/models/test-model:streamGenerateContent?alt=sse"));
+        assert!(request.to_ascii_lowercase().contains("x-goog-api-key:"));
+        assert!(request.contains(MOCK_API_KEY));
+        assert!(!request_line.contains(MOCK_API_KEY));
+        assert!(request.contains("\"systemInstruction\""));
+        assert!(request.contains("\"contents\""));
+    }
+
+    #[tokio::test]
+    async fn transport_failures_name_the_provider() {
+        for kind in PROVIDERS {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            drop(listener);
+            let profile = test_profile(kind, format!("http://{address}"));
+            let key = kind.requires_api_key().then_some(MOCK_API_KEY);
+
+            let error = send_chat_streaming(&profile, key, "test prompt", None, |_| {})
+                .await
+                .unwrap_err();
+            let provider_name = match kind {
+                AiProviderKind::Ollama => "Ollama",
+                AiProviderKind::OpenAi => "OpenAI",
+                AiProviderKind::Anthropic => "Anthropic",
+                AiProviderKind::Gemini => "Gemini",
+                AiProviderKind::OpenAiCompatible => unreachable!(),
+            };
+            assert!(error.contains(provider_name));
+            assert!(!error.contains(MOCK_API_KEY));
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_sse_and_invalid_json_fail_for_every_provider() {
+        for kind in PROVIDERS {
+            let (result, _, _) = invoke_with_body(kind, malformed_body(kind).as_bytes()).await;
+            let error = result.unwrap_err();
+            assert!(error.contains("Invalid"));
+            assert!(!error.contains(MOCK_API_KEY));
+        }
+    }
+
+    #[tokio::test]
+    async fn in_band_provider_errors_are_returned_without_api_keys() {
+        for kind in PROVIDERS {
+            let (result, _, _) = invoke_with_body(kind, in_band_error_body(kind).as_bytes()).await;
+            let error = result.unwrap_err();
+            assert!(error.contains("provider rejected request"));
+            assert!(error.contains("[REDACTED]") || kind == AiProviderKind::Ollama);
+            assert!(!error.contains(MOCK_API_KEY));
+        }
+    }
+
+    #[tokio::test]
+    async fn http_error_bodies_are_reported_without_echoing_api_keys() {
+        for kind in PROVIDERS {
+            let body = if kind.requires_api_key() {
+                format!("request rejected: {MOCK_API_KEY}")
+            } else {
+                "request rejected".to_string()
+            };
+            let response =
+                http_response("429 Too Many Requests", content_type(kind), body.as_bytes());
+            let (endpoint, server) = start_response_server(response).await;
+            let profile = test_profile(kind, endpoint);
+            let key = kind.requires_api_key().then_some(MOCK_API_KEY);
+            let error = send_chat_streaming(&profile, key, "test prompt", None, |_| {})
+                .await
+                .unwrap_err();
+            server.await.unwrap();
+
+            assert!(error.contains("429"));
+            assert!(error.contains("request rejected"));
+            assert!(!error.contains(MOCK_API_KEY));
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_completion_markers_and_empty_completions_are_errors() {
+        for kind in PROVIDERS {
+            let (result, _, _) = invoke_with_body(kind, incomplete_body(kind).as_bytes()).await;
+            assert!(result.unwrap_err().contains("ended"));
+
+            let (result, _, _) = invoke_with_body(kind, empty_complete_body(kind).as_bytes()).await;
+            assert!(result.unwrap_err().contains("empty response"));
+
+            let (result, _, _) = invoke_with_body(kind, b"").await;
+            assert!(result.unwrap_err().contains("ended"));
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_http_bodies_fail_for_every_provider() {
+        for kind in PROVIDERS {
+            let body = incomplete_body(kind).as_bytes();
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                content_type(kind),
+                body.len() + 32
+            );
+            let (endpoint, server) =
+                start_response_server([headers.as_bytes(), body].concat()).await;
+            let profile = test_profile(kind, endpoint);
+            let key = kind.requires_api_key().then_some(MOCK_API_KEY);
+            let result = send_chat_streaming(&profile, key, "test prompt", None, |_| {}).await;
+            server.await.unwrap();
+            assert!(result.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_stream_drops_the_http_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _request = read_http_request(&mut socket).await;
+            let event = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n{:X}\r\n{event}\r\n",
+                event.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            let mut probe = [0; 16];
+            tokio::time::timeout(Duration::from_secs(3), socket.read(&mut probe))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                == Some(0)
+        });
+
+        let profile = test_profile(AiProviderKind::OpenAi, format!("http://{address}"));
+        let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::unbounded_channel();
+        let request = tokio::spawn(async move {
+            send_chat_streaming(
+                &profile,
+                Some(MOCK_API_KEY),
+                "test prompt",
+                None,
+                move |chunk| {
+                    let _ = chunk_tx.send(chunk);
+                },
+            )
+            .await
+        });
+
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), chunk_rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            "partial"
+        );
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(server.await.unwrap());
     }
 }
