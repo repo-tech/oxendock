@@ -337,6 +337,7 @@ pub fn resolve_mount_spec(raw: &str, daemon_os_type: &str) -> Result<String, Str
         ));
     }
 
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut resolved_source = source.trim().to_string();
     let is_bind_path = has_win_drive
         || resolved_source.starts_with('/')

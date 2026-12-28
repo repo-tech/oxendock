@@ -42,8 +42,8 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # HTTP client for Oxen AI providers (pure Rust rustls, no OpenSSL C deps)
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 
-# Native OS file/folder pickers (xdg-portal on Linux avoids libgtk-3-dev in CI)
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+# Native OS file/folder pickers (xdg-portal + tokio on Linux avoids libgtk-3-dev in CI)
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 
 # Logging
 tracing = "0.1"

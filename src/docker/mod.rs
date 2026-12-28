@@ -118,29 +118,21 @@ impl DockerService {
         #[cfg(windows)]
         if custom_endpoint.map(str::trim).is_none_or(str::is_empty)
             && let Ok(client) = Docker::connect_with_named_pipe_defaults()
+            && Self::ping_with_retry(&client).await.is_ok()
         {
-            let ping = tokio::time::timeout(std::time::Duration::from_secs(4), client.ping()).await;
-            if let Ok(Ok(_)) = ping {
-                return Ok(Self {
-                    client,
-                    endpoint: "npipe:////./pipe/docker_engine (active context)".into(),
-                });
-            }
+            return Ok(Self {
+                client,
+                endpoint: "npipe:////./pipe/docker_engine (active context)".into(),
+            });
         }
 
         for config in attempts {
             let endpoint = config.display_endpoint();
             match config.docker_client() {
-                Ok(client) => {
-                    let ping =
-                        tokio::time::timeout(std::time::Duration::from_secs(4), client.ping())
-                            .await;
-                    match ping {
-                        Ok(Ok(_)) => return Ok(Self { client, endpoint }),
-                        Ok(Err(e)) => errors.push(format!("{endpoint}: {e}")),
-                        Err(_) => errors.push(format!("{endpoint}: ping timed out")),
-                    }
-                }
+                Ok(client) => match Self::ping_with_retry(&client).await {
+                    Ok(()) => return Ok(Self { client, endpoint }),
+                    Err(e) => errors.push(format!("{endpoint}: {e}")),
+                },
                 Err(e) => errors.push(format!("{endpoint}: {e}")),
             }
         }
@@ -153,6 +145,26 @@ impl DockerService {
         anyhow::bail!("{detail}");
     }
 
+    async fn ping_with_retry(client: &Docker) -> Result<(), String> {
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            match tokio::time::timeout(std::time::Duration::from_secs(8), client.ping()).await {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(e)) => {
+                    // Non-timeout error (e.g. pipe not found, permission denied) — fail fast.
+                    return Err(e.to_string());
+                }
+                Err(_) => {
+                    last_err = "ping timed out".into();
+                    if attempt == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    }
+                }
+            }
+        }
+        Err(last_err)
+    }
+
     pub fn client(&self) -> &Docker {
         &self.client
     }
@@ -162,7 +174,7 @@ impl DockerService {
     }
 
     pub async fn health_check(&self) -> anyhow::Result<String> {
-        tokio::time::timeout(std::time::Duration::from_secs(4), self.client.ping())
+        tokio::time::timeout(std::time::Duration::from_secs(8), self.client.ping())
             .await
             .map_err(|_| anyhow::anyhow!("Docker health check timed out"))?
             .map_err(|error| anyhow::anyhow!("Docker health check failed: {error}"))
