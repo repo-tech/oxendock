@@ -118,14 +118,33 @@ pub async fn test_connection(profile: &AiProfile, api_key: Option<&str>) -> Resu
 }
 
 /// Parse a single NDJSON line from Ollama `/api/chat` stream.
-pub fn parse_ollama_ndjson_line(line: &str) -> (Option<String>, Option<String>) {
+pub fn parse_ollama_ndjson_line(line: &str) -> Result<(Option<String>, Option<String>), String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
-        return (None, None);
+        return Ok((None, None));
     }
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-        return (None, None);
-    };
+    let val = serde_json::from_str::<serde_json::Value>(trimmed)
+        .map_err(|e| format!("Invalid Ollama NDJSON event: {e}"))?;
+    if !val.is_object() {
+        return Err("Invalid Ollama NDJSON event: expected a JSON object.".into());
+    }
+    if let Some(error) = provider_stream_error(&val) {
+        return Err(format!("Ollama stream error: {error}"));
+    }
+    if let Some(message) = val.get("message") {
+        if !message.is_object() {
+            return Err("Invalid Ollama NDJSON event: message must be an object.".into());
+        }
+        if message
+            .get("content")
+            .is_some_and(|content| !content.is_string())
+        {
+            return Err("Invalid Ollama NDJSON event: message content must be a string.".into());
+        }
+    }
+    if val.get("done").is_some_and(|done| !done.is_boolean()) {
+        return Err("Invalid Ollama NDJSON event: done must be a boolean.".into());
+    }
     let delta = val
         .get("message")
         .and_then(|m| m.get("content"))
@@ -136,21 +155,47 @@ pub fn parse_ollama_ndjson_line(line: &str) -> (Option<String>, Option<String>) 
         .get("eval_count")
         .and_then(|v| v.as_u64())
         .map(|n| format!("{n} output tokens"));
-    (delta, tokens)
+    if val.get("message").is_none() && val.get("done").is_none() {
+        return Err("Invalid Ollama NDJSON event: missing message or done field.".into());
+    }
+    Ok((delta, tokens))
 }
 
 /// Parse a single SSE line from OpenAI / OpenAI-compatible `/chat/completions` stream.
 /// Returns `(delta_text, token_info, is_done)`.
-pub fn parse_openai_sse_line(line: &str) -> (Option<String>, Option<String>, bool) {
+pub fn parse_openai_sse_line(line: &str) -> Result<(Option<String>, Option<String>, bool), String> {
     let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
-        return (None, None, false);
+        return Ok((None, None, false));
     };
     if data == "[DONE]" {
-        return (None, None, true);
+        return Ok((None, None, true));
     }
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
-        return (None, None, false);
-    };
+    if data.is_empty() {
+        return Ok((None, None, false));
+    }
+    let val = serde_json::from_str::<serde_json::Value>(data)
+        .map_err(|e| format!("Invalid OpenAI SSE event: {e}"))?;
+    if !val.is_object() {
+        return Err("Invalid OpenAI SSE event: expected a JSON object.".into());
+    }
+    if let Some(error) = provider_stream_error(&val) {
+        return Err(format!("OpenAI stream error: {error}"));
+    }
+    if val.get("choices").is_none() && val.get("usage").is_none() {
+        return Err("Invalid OpenAI SSE event: missing choices or usage field.".into());
+    }
+    if val
+        .get("choices")
+        .is_some_and(|choices| !choices.is_array())
+    {
+        return Err("Invalid OpenAI SSE event: choices must be an array.".into());
+    }
+    if val
+        .get("usage")
+        .is_some_and(|usage| !usage.is_object() && !usage.is_null())
+    {
+        return Err("Invalid OpenAI SSE event: usage must be an object.".into());
+    }
     let delta = val
         .get("choices")
         .and_then(|c| c.get(0))
@@ -164,17 +209,34 @@ pub fn parse_openai_sse_line(line: &str) -> (Option<String>, Option<String>, boo
         .and_then(|u| u.get("total_tokens"))
         .and_then(|v| v.as_u64())
         .map(|t| format!("{t} tokens"));
-    (delta, tokens, false)
+    Ok((delta, tokens, false))
 }
 
 /// Parse a single SSE line from Anthropic `/messages` stream.
-pub fn parse_anthropic_sse_line(line: &str) -> (Option<String>, Option<String>) {
+pub fn parse_anthropic_sse_line(line: &str) -> Result<(Option<String>, Option<String>), String> {
     let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
-        return (None, None);
+        return Ok((None, None));
     };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
-        return (None, None);
-    };
+    if data.is_empty() {
+        return Ok((None, None));
+    }
+    let val = serde_json::from_str::<serde_json::Value>(data)
+        .map_err(|e| format!("Invalid Anthropic SSE event: {e}"))?;
+    if !val.is_object() {
+        return Err("Invalid Anthropic SSE event: expected a JSON object.".into());
+    }
+    if let Some(error) = provider_stream_error(&val) {
+        return Err(format!("Anthropic stream error: {error}"));
+    }
+    if val.get("type").and_then(|value| value.as_str()).is_none() {
+        return Err("Invalid Anthropic SSE event: missing type field.".into());
+    }
+    if val.get("delta").is_some_and(|delta| !delta.is_object()) {
+        return Err("Invalid Anthropic SSE event: delta must be an object.".into());
+    }
+    if val.get("usage").is_some_and(|usage| !usage.is_object()) {
+        return Err("Invalid Anthropic SSE event: usage must be an object.".into());
+    }
     let delta = val
         .get("delta")
         .and_then(|d| d.get("text"))
@@ -186,17 +248,57 @@ pub fn parse_anthropic_sse_line(line: &str) -> (Option<String>, Option<String>) 
         .and_then(|u| u.get("output_tokens"))
         .and_then(|v| v.as_u64())
         .map(|n| format!("{n} output tokens"));
-    (delta, tokens)
+    Ok((delta, tokens))
 }
 
 /// Parse a single SSE line from Google Gemini `:streamGenerateContent?alt=sse`.
-pub fn parse_gemini_sse_line(line: &str) -> (Option<String>, Option<String>) {
+pub fn parse_gemini_sse_line(line: &str) -> Result<(Option<String>, Option<String>), String> {
     let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
-        return (None, None);
+        return Ok((None, None));
     };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
-        return (None, None);
-    };
+    if data.is_empty() {
+        return Ok((None, None));
+    }
+    let val = serde_json::from_str::<serde_json::Value>(data)
+        .map_err(|e| format!("Invalid Gemini SSE event: {e}"))?;
+    if !val.is_object() {
+        return Err("Invalid Gemini SSE event: expected a JSON object.".into());
+    }
+    if let Some(error) = provider_stream_error(&val) {
+        return Err(format!("Gemini stream error: {error}"));
+    }
+    if let Some(block_reason) = val
+        .get("promptFeedback")
+        .and_then(|feedback| feedback.get("blockReason"))
+        .and_then(|reason| reason.as_str())
+        .filter(|reason| *reason != "BLOCK_REASON_UNSPECIFIED")
+    {
+        return Err(format!("Gemini blocked the prompt: {block_reason}"));
+    }
+    if val.get("candidates").is_none()
+        && val.get("usageMetadata").is_none()
+        && val.get("promptFeedback").is_none()
+    {
+        return Err("Invalid Gemini SSE event: missing response fields.".into());
+    }
+    if val
+        .get("candidates")
+        .is_some_and(|candidates| !candidates.is_array())
+    {
+        return Err("Invalid Gemini SSE event: candidates must be an array.".into());
+    }
+    if val
+        .get("usageMetadata")
+        .is_some_and(|usage| !usage.is_object())
+    {
+        return Err("Invalid Gemini SSE event: usageMetadata must be an object.".into());
+    }
+    if val
+        .get("promptFeedback")
+        .is_some_and(|feedback| !feedback.is_object())
+    {
+        return Err("Invalid Gemini SSE event: promptFeedback must be an object.".into());
+    }
     let delta = val
         .get("candidates")
         .and_then(|c| c.get(0))
@@ -212,7 +314,18 @@ pub fn parse_gemini_sse_line(line: &str) -> (Option<String>, Option<String>) {
         .and_then(|u| u.get("totalTokenCount"))
         .and_then(|v| v.as_u64())
         .map(|t| format!("{t} tokens"));
-    (delta, tokens)
+    Ok((delta, tokens))
+}
+
+fn provider_stream_error(value: &serde_json::Value) -> Option<String> {
+    let error = value.get("error")?;
+    Some(
+        error
+            .as_str()
+            .or_else(|| error.get("message").and_then(|message| message.as_str()))
+            .map(str::to_owned)
+            .unwrap_or_else(|| error.to_string()),
+    )
 }
 
 #[derive(Default)]
@@ -294,39 +407,32 @@ where
                 .map_err(|e| format!("Ollama request failed: {e}"))?;
             let status = resp.status();
             if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
+                let body = resp.text().await.map_err(|e| {
+                    format!("Ollama error ({status}); failed to read error body: {e}")
+                })?;
                 return Err(format!("Ollama error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| {
-                let line = line.trim();
-                if line.is_empty() {
-                    return;
+            let mut process_line = |line: String| -> Result<(), String> {
+                let (delta, tokens) = parse_ollama_ndjson_line(&line)?;
+                if let Some(delta) = delta {
+                    full_text.push_str(&delta);
+                    on_chunk(delta);
                 }
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
-                    if let Some(delta) = val
-                        .get("message")
-                        .and_then(|m| m.get("content"))
-                        .and_then(|c| c.as_str())
-                        && !delta.is_empty()
-                    {
-                        full_text.push_str(delta);
-                        on_chunk(delta.to_string());
-                    }
-                    if let Some(n) = val.get("eval_count").and_then(|v| v.as_u64()) {
-                        token_info = Some(format!("{n} output tokens"));
-                    }
+                if tokens.is_some() {
+                    token_info = tokens;
                 }
+                Ok(())
             };
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Ollama stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    process_line(line);
+                    process_line(line)?;
                 }
             }
             for line in buf.finish() {
-                process_line(line);
+                process_line(line)?;
             }
         }
         AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
@@ -346,46 +452,30 @@ where
             let resp = req.send().await.map_err(|e| e.to_string())?;
             let status = resp.status();
             if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
+                let body = resp
+                    .text()
+                    .await
+                    .map_err(|e| format!("API error ({status}); failed to read error body: {e}"))?;
                 return Err(format!("API error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| {
-                let line = line.trim();
-                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                    return false;
-                };
-                if data == "[DONE]" {
-                    return true;
+            let mut process_line = |line: String| -> Result<bool, String> {
+                let (delta, tokens, done) = parse_openai_sse_line(&line)?;
+                if let Some(delta) = delta {
+                    full_text.push_str(&delta);
+                    on_chunk(delta);
                 }
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                    if let Some(delta) = val
-                        .get("choices")
-                        .and_then(|c| c.get(0))
-                        .and_then(|c| c.get("delta"))
-                        .and_then(|d| d.get("content"))
-                        .and_then(|c| c.as_str())
-                        && !delta.is_empty()
-                    {
-                        full_text.push_str(delta);
-                        on_chunk(delta.to_string());
-                    }
-                    if let Some(total) = val
-                        .get("usage")
-                        .and_then(|u| u.get("total_tokens"))
-                        .and_then(|v| v.as_u64())
-                    {
-                        token_info = Some(format!("{total} tokens"));
-                    }
+                if tokens.is_some() {
+                    token_info = tokens;
                 }
-                false
+                Ok(done)
             };
             let mut done = false;
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    if process_line(line) {
+                    if process_line(line)? {
                         done = true;
                         break;
                     }
@@ -396,7 +486,7 @@ where
             }
             if !done {
                 for line in buf.finish() {
-                    if process_line(line) {
+                    if process_line(line)? {
                         break;
                     }
                 }
@@ -420,43 +510,32 @@ where
                 .map_err(|e| e.to_string())?;
             let status = resp.status();
             if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
+                let body = resp.text().await.map_err(|e| {
+                    format!("Anthropic error ({status}); failed to read error body: {e}")
+                })?;
                 return Err(format!("Anthropic error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| {
-                let line = line.trim();
-                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                    return;
-                };
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                    if let Some(delta) = val
-                        .get("delta")
-                        .and_then(|d| d.get("text"))
-                        .and_then(|t| t.as_str())
-                        && !delta.is_empty()
-                    {
-                        full_text.push_str(delta);
-                        on_chunk(delta.to_string());
-                    }
-                    if let Some(n) = val
-                        .get("usage")
-                        .and_then(|u| u.get("output_tokens"))
-                        .and_then(|v| v.as_u64())
-                    {
-                        token_info = Some(format!("{n} output tokens"));
-                    }
+            let mut process_line = |line: String| -> Result<(), String> {
+                let (delta, tokens) = parse_anthropic_sse_line(&line)?;
+                if let Some(delta) = delta {
+                    full_text.push_str(&delta);
+                    on_chunk(delta);
                 }
+                if tokens.is_some() {
+                    token_info = tokens;
+                }
+                Ok(())
             };
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Anthropic stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    process_line(line);
+                    process_line(line)?;
                 }
             }
             for line in buf.finish() {
-                process_line(line);
+                process_line(line)?;
             }
         }
         AiProviderKind::Gemini => {
@@ -478,29 +557,32 @@ where
                 .map_err(|e| e.to_string())?;
             let status = resp.status();
             if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
+                let body = resp.text().await.map_err(|e| {
+                    format!("Gemini error ({status}); failed to read error body: {e}")
+                })?;
                 return Err(format!("Gemini error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| {
-                let (delta, tok) = parse_gemini_sse_line(&line);
-                if let Some(d) = delta {
-                    full_text.push_str(&d);
-                    on_chunk(d);
+            let mut process_line = |line: String| -> Result<(), String> {
+                let (delta, tokens) = parse_gemini_sse_line(&line)?;
+                if let Some(delta) = delta {
+                    full_text.push_str(&delta);
+                    on_chunk(delta);
                 }
-                if tok.is_some() {
-                    token_info = tok;
+                if tokens.is_some() {
+                    token_info = tokens;
                 }
+                Ok(())
             };
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Gemini stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    process_line(line);
+                    process_line(line)?;
                 }
             }
             for line in buf.finish() {
-                process_line(line);
+                process_line(line)?;
             }
         }
     }
