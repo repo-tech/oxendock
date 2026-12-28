@@ -14,16 +14,34 @@ pub enum Theme {
     #[default]
     Dark,
     Light,
+    Aubergine,
+    Ocean,
     System,
 }
 
 impl Theme {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Theme::Dark => "Dark",
-            Theme::Light => "Light",
+            Theme::Dark => "Midnight Slate (Dark)",
+            Theme::Light => "Daylight Paper (Light)",
+            Theme::Aubergine => "Slack Aubergine",
+            Theme::Ocean => "Pacific Ocean",
             Theme::System => "System",
         }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            Theme::Dark => "Deep charcoal canvas with restrained indigo accents.",
+            Theme::Light => "Crisp daylight surfaces engineered for bright rooms.",
+            Theme::Aubergine => "Signature deep plum sidebar inspired by Slack Pro.",
+            Theme::Ocean => "Calm midnight-navy palette with luminous cyan accents.",
+            Theme::System => "Matches default developer dark preference.",
+        }
+    }
+
+    pub fn selectable() -> [Theme; 4] {
+        [Theme::Dark, Theme::Aubergine, Theme::Ocean, Theme::Light]
     }
 }
 
@@ -32,6 +50,7 @@ impl Theme {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    pub onboarding_completed: bool,
     pub system_refresh_ms: u64,
     pub docker_endpoint: String,
     pub sidebar_collapsed: bool,
@@ -46,6 +65,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            onboarding_completed: false,
             system_refresh_ms: crate::constants::DEFAULT_SYSTEM_REFRESH_MS,
             docker_endpoint: String::new(),
             sidebar_collapsed: false,

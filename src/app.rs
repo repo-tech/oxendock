@@ -96,6 +96,21 @@ impl eframe::App for OxenDockApp {
             self.maybe_poll(ctx);
         }
 
+        // First-run Onboarding / Setup Wizard with live theme selection.
+        if !self.state.settings.onboarding_completed {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::none()
+                        .fill(ctx.style().visuals.window_fill)
+                        .inner_margin(egui::Margin::symmetric(24.0, 18.0)),
+                )
+                .show(ctx, |ui| {
+                    ui::onboarding::render_onboarding(ui, &mut self.state, &self.command_tx);
+                });
+            ctx.request_repaint_after(Duration::from_secs(2));
+            return;
+        }
+
         // Left collapsible sidebar navigation.
         let sidebar_width = if self.state.sidebar_collapsed {
             constants::SIDEBAR_WIDTH_COLLAPSED

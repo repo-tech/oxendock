@@ -7,6 +7,8 @@ use oxendock::system::disk::format_bytes;
 fn settings_defaults() {
     let settings = Settings::default();
     assert_eq!(settings.theme, oxendock::state::settings::Theme::Dark);
+    assert!(!settings.onboarding_completed);
+    assert_eq!(oxendock::state::settings::Theme::selectable().len(), 4);
     assert_eq!(settings.system_refresh_ms, 5000);
     assert!(settings.auto_reconnect);
     assert!(!settings.sidebar_collapsed);

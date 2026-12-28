@@ -932,7 +932,7 @@ pub fn current_clock_hms() -> String {
 /// Convert a Theme into an egui visual style preference.
 pub fn theme_to_visuals(theme: Theme) -> egui::Visuals {
     match theme {
-        Theme::Dark | Theme::System => egui::Visuals::dark(),
         Theme::Light => egui::Visuals::light(),
+        Theme::Dark | Theme::Aubergine | Theme::Ocean | Theme::System => egui::Visuals::dark(),
     }
 }

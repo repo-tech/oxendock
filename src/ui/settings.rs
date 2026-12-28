@@ -22,12 +22,22 @@ pub fn render_settings(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sen
             egui::ComboBox::from_id_salt("appearance-theme")
                 .selected_text(state.settings.theme.as_str())
                 .show_ui(ui, |ui| {
-                    for t in [Theme::Dark, Theme::Light, Theme::System] {
+                    for t in [
+                        Theme::Dark,
+                        Theme::Aubergine,
+                        Theme::Ocean,
+                        Theme::Light,
+                        Theme::System,
+                    ] {
                         ui.selectable_value(&mut state.settings.theme, t, t.as_str());
                     }
                 });
             if state.settings.theme != prev {
                 let _ = state.settings.save();
+            }
+            ui.add_space(6.0);
+            if ui.small_button("Reopen Welcome / Theme Setup").clicked() {
+                state.settings.onboarding_completed = false;
             }
             ui.add_space(8.0);
             let mut collapsed = state.sidebar_collapsed;

@@ -13,6 +13,7 @@ pub mod diagnostics;
 pub mod icons;
 pub mod images;
 pub mod networks;
+pub mod onboarding;
 pub mod oxen_ai;
 pub mod registries;
 pub mod resources;

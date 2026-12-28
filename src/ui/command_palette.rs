@@ -145,13 +145,16 @@ fn render_palette_items(
                 }
                 3 => state.set_page(Page::OxenAi),
                 4 => {
-                    state.settings.theme = match state.settings.theme {
-                        crate::state::settings::Theme::Dark
-                        | crate::state::settings::Theme::System => {
-                            crate::state::settings::Theme::Light
-                        }
-                        crate::state::settings::Theme::Light => crate::state::settings::Theme::Dark,
-                    };
+                    // Cycle through all user-selectable themes (Dark, Aubergine,
+                    // Ocean, Light). System is respected via the OS and not part of
+                    // the manual cycle.
+                    let themes = crate::state::settings::Theme::selectable();
+                    let current_idx = themes
+                        .iter()
+                        .position(|t| *t == state.settings.theme)
+                        .unwrap_or(0);
+                    let next_idx = (current_idx + 1) % themes.len();
+                    state.settings.theme = themes[next_idx];
                     let _ = state.settings.save();
                 }
                 _ => {}
