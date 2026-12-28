@@ -346,3 +346,45 @@ fn dotenv_parser_and_ai_redaction_and_action_extraction() {
     assert_eq!(act.kind, "restart_container");
     assert_eq!(act.target, "web");
 }
+
+#[test]
+fn ai_streaming_parsers_handle_all_four_providers_and_malformed_lines() {
+    use oxendock::ai::providers::{
+        parse_anthropic_sse_line, parse_gemini_sse_line, parse_ollama_ndjson_line,
+        parse_openai_sse_line,
+    };
+
+    // Ollama NDJSON
+    let (d, t) = parse_ollama_ndjson_line(r#"{"message":{"content":"hello "},"eval_count":42}"#);
+    assert_eq!(d.as_deref(), Some("hello "));
+    assert_eq!(t.as_deref(), Some("42 output tokens"));
+    assert_eq!(parse_ollama_ndjson_line("not json"), (None, None));
+    assert_eq!(parse_ollama_ndjson_line("   "), (None, None));
+
+    // OpenAI SSE
+    let (d, t, done) = parse_openai_sse_line(
+        r#"data: {"choices":[{"delta":{"content":"world"}}],"usage":{"total_tokens":10}}"#,
+    );
+    assert_eq!(d.as_deref(), Some("world"));
+    assert_eq!(t.as_deref(), Some("10 tokens"));
+    assert!(!done);
+    assert_eq!(parse_openai_sse_line("data: [DONE]"), (None, None, true));
+    assert_eq!(parse_openai_sse_line("event: ping"), (None, None, false));
+    assert_eq!(parse_openai_sse_line("data: {broken"), (None, None, false));
+
+    // Anthropic SSE
+    let (d, t) = parse_anthropic_sse_line(
+        r#"data: {"delta":{"text":"claude "},"usage":{"output_tokens":7}}"#,
+    );
+    assert_eq!(d.as_deref(), Some("claude "));
+    assert_eq!(t.as_deref(), Some("7 output tokens"));
+    assert_eq!(parse_anthropic_sse_line("data: {bad"), (None, None));
+
+    // Gemini SSE
+    let (d, t) = parse_gemini_sse_line(
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"gemini"}]}}],"usageMetadata":{"totalTokenCount":15}}"#,
+    );
+    assert_eq!(d.as_deref(), Some("gemini"));
+    assert_eq!(t.as_deref(), Some("15 tokens"));
+    assert_eq!(parse_gemini_sse_line("data: {bad"), (None, None));
+}

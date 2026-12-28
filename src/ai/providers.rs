@@ -113,6 +113,104 @@ pub async fn test_connection(profile: &AiProfile, api_key: Option<&str>) -> Resu
     }
 }
 
+/// Parse a single NDJSON line from Ollama `/api/chat` stream.
+pub fn parse_ollama_ndjson_line(line: &str) -> (Option<String>, Option<String>) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return (None, None);
+    };
+    let delta = val
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let tokens = val
+        .get("eval_count")
+        .and_then(|v| v.as_u64())
+        .map(|n| format!("{n} output tokens"));
+    (delta, tokens)
+}
+
+/// Parse a single SSE line from OpenAI / OpenAI-compatible `/chat/completions` stream.
+/// Returns `(delta_text, token_info, is_done)`.
+pub fn parse_openai_sse_line(line: &str) -> (Option<String>, Option<String>, bool) {
+    let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
+        return (None, None, false);
+    };
+    if data == "[DONE]" {
+        return (None, None, true);
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
+        return (None, None, false);
+    };
+    let delta = val
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("delta"))
+        .and_then(|d| d.get("content"))
+        .and_then(|c| c.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let tokens = val
+        .get("usage")
+        .and_then(|u| u.get("total_tokens"))
+        .and_then(|v| v.as_u64())
+        .map(|t| format!("{t} tokens"));
+    (delta, tokens, false)
+}
+
+/// Parse a single SSE line from Anthropic `/messages` stream.
+pub fn parse_anthropic_sse_line(line: &str) -> (Option<String>, Option<String>) {
+    let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
+        return (None, None);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
+        return (None, None);
+    };
+    let delta = val
+        .get("delta")
+        .and_then(|d| d.get("text"))
+        .and_then(|t| t.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let tokens = val
+        .get("usage")
+        .and_then(|u| u.get("output_tokens"))
+        .and_then(|v| v.as_u64())
+        .map(|n| format!("{n} output tokens"));
+    (delta, tokens)
+}
+
+/// Parse a single SSE line from Google Gemini `:streamGenerateContent?alt=sse`.
+pub fn parse_gemini_sse_line(line: &str) -> (Option<String>, Option<String>) {
+    let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
+        return (None, None);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
+        return (None, None);
+    };
+    let delta = val
+        .get("candidates")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.get(0))
+        .and_then(|p| p.get("text"))
+        .and_then(|t| t.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let tokens = val
+        .get("usageMetadata")
+        .and_then(|u| u.get("totalTokenCount"))
+        .and_then(|v| v.as_u64())
+        .map(|t| format!("{t} tokens"));
+    (delta, tokens)
+}
+
 /// Send a streaming chat prompt with optional Docker context to the configured provider.
 /// Emits incremental text chunks via `on_chunk` and returns the final cleaned `AiReply`.
 pub async fn send_chat_streaming<F>(
@@ -299,11 +397,43 @@ where
             }
         }
         AiProviderKind::Gemini => {
-            let reply = send_chat(profile, api_key, prompt, docker_context).await?;
-            if !reply.text.is_empty() {
-                on_chunk(reply.text.clone());
+            let key = api_key.ok_or("Google Gemini API key is missing.")?;
+            let url = format!(
+                "{base}/models/{}:streamGenerateContent?alt=sse&key={key}",
+                profile.model
+            );
+            let resp = client
+                .post(&url)
+                .json(&json!({
+                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_content}]}]
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = resp.status();
+            if !status.is_success() {
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!("Gemini error ({status}): {body}"));
             }
-            return Ok(reply);
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            while let Some(item) = stream.next().await {
+                let chunk = item.map_err(|e| format!("Gemini stream error: {e}"))?;
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = buf.find('\n') {
+                    let line = buf[..pos].to_string();
+                    buf.drain(..=pos);
+                    let (delta, tok) = parse_gemini_sse_line(&line);
+                    if let Some(d) = delta {
+                        full_text.push_str(&d);
+                        on_chunk(d);
+                    }
+                    if tok.is_some() {
+                        token_info = tok;
+                    }
+                }
+            }
         }
     }
 
