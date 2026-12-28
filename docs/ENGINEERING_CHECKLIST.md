@@ -89,11 +89,12 @@ substitute for validating the current working tree.
 
 ## Environment / Release Notes
 
-- This feature branch is nine commits ahead of `main` at `65a1c6c`; the earlier
-  recorded CI run tested only that base commit. Run `52296668099` failed during
-  checkout on both runners before any build steps, because the runner could not
-  fetch the event SHA. The workflow now fetches the event ref and verifies the
-  checked-out SHA; a rerun is still pending.
+- This feature branch is eleven commits ahead of `main` at `65a1c6c`; the earlier
+  recorded CI run tested only that base commit. Runs `52296668099` and
+  `52297257487` failed during checkout before build steps: the first could not
+  fetch the event SHA, and the second exposed the repository's SHA-256 object
+  format. The workflows now initialize SHA-256 Git before checkout and verify
+  the triggering SHA; a rerun is still pending.
 - Remote tag `v0.2.0` exists and points to `f94ea36`. The source candidate is
   being advanced to `0.3.0`; its tag/release is intentionally deferred until
   `main`, CI, Docker Engine, and installer lifecycle gates pass.
