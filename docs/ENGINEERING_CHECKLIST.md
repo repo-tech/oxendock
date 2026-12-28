@@ -24,6 +24,8 @@ substitute for validating the current working tree.
       input, and proposed actions are labeled as submitted rather than executed.
 - [x] AI tasks are reaped after completion; cancellation reports success only if
       abort wins over normal completion, with race and cleanup regression tests.
+- [x] AI provider switching is disabled during an active response, and failures
+      to persist the selected provider are surfaced to the user.
 - [x] AI stream decoding preserves multibyte UTF-8 across transport chunks and
       processes final lines without a newline, with focused regression tests.
 - [x] Malformed provider events and in-band provider errors now fail the stream
@@ -56,8 +58,9 @@ substitute for validating the current working tree.
 - [ ] Run a live Gemini stream request with a configured API credential to verify
       end-to-end compatibility; documentation and parser tests alone do not prove
       live provider behavior.
-- [ ] Add local-mock coverage for transport-error disconnects across providers;
-      verify provider switching and review conversation persistence behavior.
+- [ ] Add local-mock coverage for transport-error disconnects across providers.
+- [ ] Decide whether/how to persist AI conversation history; messages are currently
+      held in memory only and are lost when the app exits.
 - [ ] Audit all 13 sidebar pages, container details, logs, exec, monitoring,
       connection management, settings, and AI controls for real workflows and errors.
 - [ ] Review accessibility, keyboard interactions, loading/empty/error states,

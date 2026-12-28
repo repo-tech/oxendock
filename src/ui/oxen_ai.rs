@@ -46,22 +46,42 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
     surface(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Provider:").small().strong());
-            egui::ComboBox::from_id_salt("oxen-ai-active-profile")
-                .selected_text(format!("{} ({})", profile.label, profile.model))
-                .show_ui(ui, |ui| {
-                    for p in &state.ai_profiles {
-                        if ui
-                            .selectable_value(
-                                &mut state.settings.active_ai_profile_id,
-                                p.id.clone(),
-                                format!("{} — {}", p.label, p.model),
-                            )
-                            .clicked()
-                        {
-                            let _ = state.settings.save();
+            let mut profile_save_error = None;
+            ui.add_enabled_ui(!state.ai_loading, |ui| {
+                egui::ComboBox::from_id_salt("oxen-ai-active-profile")
+                    .selected_text(format!("{} ({})", profile.label, profile.model))
+                    .show_ui(ui, |ui| {
+                        for p in &state.ai_profiles {
+                            if ui
+                                .selectable_value(
+                                    &mut state.settings.active_ai_profile_id,
+                                    p.id.clone(),
+                                    format!("{} — {}", p.label, p.model),
+                                )
+                                .clicked()
+                                && let Err(error) = state.settings.save()
+                            {
+                                profile_save_error = Some(error.to_string());
+                            }
                         }
-                    }
-                });
+                    });
+            });
+            if let Some(error) = profile_save_error {
+                state.push_notification(
+                    NotificationLevel::Error,
+                    "Provider selection not saved",
+                    format!(
+                        "The selected provider is active for this session, but the setting could not be persisted: {error}"
+                    ),
+                );
+            }
+            if state.ai_loading {
+                ui.label(
+                    egui::RichText::new("Switch providers after streaming finishes.")
+                        .small()
+                        .color(theme::muted_fg()),
+                );
+            }
 
             if ui.small_button("Test Connection").clicked() {
                 let _ = command_tx.try_send(Command::TestAiConnection(profile.clone()));
