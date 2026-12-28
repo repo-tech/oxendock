@@ -22,6 +22,9 @@ substitute for validating the current working tree.
       abort wins over normal completion, with race and cleanup regression tests.
 - [x] AI stream decoding preserves multibyte UTF-8 across transport chunks and
       processes final lines without a newline, with focused regression tests.
+- [x] Google's REST reference documents `streamGenerateContent?alt=sse` as a
+      streaming endpoint; the Gemini client uses this native stream, not a unary
+      response fallback. [REST reference](https://ai.google.dev/api/generate-content/stream-generate-content)
 - [x] Latest Windows release binary built successfully: 8,526,336 bytes. The
       recorded startup/resource sample predates the latest provider parser change.
 - [x] Current Linux workspace tests and strict Clippy passed under WSL.
@@ -38,8 +41,9 @@ substitute for validating the current working tree.
 - [ ] Compare startup, idle CPU, working set, and private bytes against a
       reproducible prior-source baseline. Existing README figures are not comparable.
 - [ ] Measure UI responsiveness and memory during a repeatable AI streaming workload.
-- [ ] Verify Gemini's native streaming API behavior and report actual compatibility
-      separately from the other provider parsers.
+- [ ] Run a live Gemini stream request with a configured API credential to verify
+      end-to-end compatibility; documentation and parser tests alone do not prove
+      live provider behavior.
 - [ ] Audit stream cancellation, abort-handle lifecycle, disconnect/malformed-response
       handling, provider switching, and conversation persistence.
 - [ ] Audit all 13 sidebar pages, container details, logs, exec, monitoring,
