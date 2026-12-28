@@ -9,7 +9,7 @@ substitute for validating the current working tree.
 - [x] GitHub Actions run `52248023849` passed on its tested commit (`65a1c6c`):
       Windows and Linux builds, formatting, Cargo check, tests, strict Clippy,
       release compilation, and Windows MSI generation.
-- [x] Windows and Linux `cargo test --workspace --all-targets`: 40 tests passed
+- [x] Windows and Linux `cargo test --workspace --all-targets`: 42 tests passed
       on the current working tree for both platforms.
 - [x] Windows formatting and strict Clippy, plus strict Linux Clippy, passed.
 - [x] Windows Credential Manager and Linux Secret Service credential lifecycle
@@ -20,8 +20,10 @@ substitute for validating the current working tree.
       input, and proposed actions are labeled as submitted rather than executed.
 - [x] AI tasks are reaped after completion; cancellation reports success only if
       abort wins over normal completion, with race and cleanup regression tests.
+- [x] AI stream decoding preserves multibyte UTF-8 across transport chunks and
+      processes final lines without a newline, with focused regression tests.
 - [x] Latest Windows release binary built successfully: 8,526,336 bytes. The
-      recorded startup/resource sample predates the latest task-lifecycle change.
+      recorded startup/resource sample predates the latest provider parser change.
 - [x] Current Linux workspace tests and strict Clippy passed under WSL.
 - [x] Settled-idle sampling measured 0.56% CPU in six 5-second intervals after a
       30-second warm-up, with 87.0 MiB working set and 37.3 MiB private bytes at

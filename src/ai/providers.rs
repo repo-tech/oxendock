@@ -215,6 +215,41 @@ pub fn parse_gemini_sse_line(line: &str) -> (Option<String>, Option<String>) {
     (delta, tokens)
 }
 
+#[derive(Default)]
+struct StreamLineBuffer {
+    bytes: Vec<u8>,
+}
+
+impl StreamLineBuffer {
+    fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+        self.bytes.extend_from_slice(chunk);
+        self.take_complete_lines()
+    }
+
+    fn finish(&mut self) -> Vec<String> {
+        if self.bytes.is_empty() {
+            Vec::new()
+        } else {
+            vec![String::from_utf8_lossy(&std::mem::take(&mut self.bytes)).into_owned()]
+        }
+    }
+
+    fn take_complete_lines(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for end in 0..self.bytes.len() {
+            if self.bytes[end] == b'\n' {
+                lines.push(String::from_utf8_lossy(&self.bytes[start..end]).into_owned());
+                start = end + 1;
+            }
+        }
+        if start > 0 {
+            self.bytes.drain(..start);
+        }
+        lines
+    }
+}
+
 /// Send a streaming chat prompt with optional Docker context to the configured provider.
 /// Emits incremental text chunks via `on_chunk` and returns the final cleaned `AiReply`.
 pub async fn send_chat_streaming<F>(
@@ -263,31 +298,35 @@ where
                 return Err(format!("Ollama error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
-            let mut buf = String::new();
-            while let Some(item) = stream.next().await {
-                let chunk = item.map_err(|e| format!("Ollama stream error: {e}"))?;
-                buf.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].trim().to_string();
-                    buf.drain(..=pos);
-                    if line.is_empty() {
-                        continue;
+            let mut buf = StreamLineBuffer::default();
+            let mut process_line = |line: String| {
+                let line = line.trim();
+                if line.is_empty() {
+                    return;
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
+                    if let Some(delta) = val
+                        .get("message")
+                        .and_then(|m| m.get("content"))
+                        .and_then(|c| c.as_str())
+                        && !delta.is_empty()
+                    {
+                        full_text.push_str(delta);
+                        on_chunk(delta.to_string());
                     }
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if let Some(delta) = val
-                            .get("message")
-                            .and_then(|m| m.get("content"))
-                            .and_then(|c| c.as_str())
-                            && !delta.is_empty()
-                        {
-                            full_text.push_str(delta);
-                            on_chunk(delta.to_string());
-                        }
-                        if let Some(n) = val.get("eval_count").and_then(|v| v.as_u64()) {
-                            token_info = Some(format!("{n} output tokens"));
-                        }
+                    if let Some(n) = val.get("eval_count").and_then(|v| v.as_u64()) {
+                        token_info = Some(format!("{n} output tokens"));
                     }
                 }
+            };
+            while let Some(item) = stream.next().await {
+                let chunk = item.map_err(|e| format!("Ollama stream error: {e}"))?;
+                for line in buf.push(&chunk) {
+                    process_line(line);
+                }
+            }
+            for line in buf.finish() {
+                process_line(line);
             }
         }
         AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
@@ -311,38 +350,54 @@ where
                 return Err(format!("API error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
-            let mut buf = String::new();
+            let mut buf = StreamLineBuffer::default();
+            let mut process_line = |line: String| {
+                let line = line.trim();
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                    return false;
+                };
+                if data == "[DONE]" {
+                    return true;
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                    if let Some(delta) = val
+                        .get("choices")
+                        .and_then(|c| c.get(0))
+                        .and_then(|c| c.get("delta"))
+                        .and_then(|d| d.get("content"))
+                        .and_then(|c| c.as_str())
+                        && !delta.is_empty()
+                    {
+                        full_text.push_str(delta);
+                        on_chunk(delta.to_string());
+                    }
+                    if let Some(total) = val
+                        .get("usage")
+                        .and_then(|u| u.get("total_tokens"))
+                        .and_then(|v| v.as_u64())
+                    {
+                        token_info = Some(format!("{total} tokens"));
+                    }
+                }
+                false
+            };
+            let mut done = false;
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Stream error: {e}"))?;
-                buf.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].trim().to_string();
-                    buf.drain(..=pos);
-                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                        continue;
-                    };
-                    if data == "[DONE]" {
+                for line in buf.push(&chunk) {
+                    if process_line(line) {
+                        done = true;
                         break;
                     }
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                        if let Some(delta) = val
-                            .get("choices")
-                            .and_then(|c| c.get(0))
-                            .and_then(|c| c.get("delta"))
-                            .and_then(|d| d.get("content"))
-                            .and_then(|c| c.as_str())
-                            && !delta.is_empty()
-                        {
-                            full_text.push_str(delta);
-                            on_chunk(delta.to_string());
-                        }
-                        if let Some(total) = val
-                            .get("usage")
-                            .and_then(|u| u.get("total_tokens"))
-                            .and_then(|v| v.as_u64())
-                        {
-                            token_info = Some(format!("{total} tokens"));
-                        }
+                }
+                if done {
+                    break;
+                }
+            }
+            if !done {
+                for line in buf.finish() {
+                    if process_line(line) {
+                        break;
                     }
                 }
             }
@@ -369,35 +424,39 @@ where
                 return Err(format!("Anthropic error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
-            let mut buf = String::new();
-            while let Some(item) = stream.next().await {
-                let chunk = item.map_err(|e| format!("Anthropic stream error: {e}"))?;
-                buf.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].trim().to_string();
-                    buf.drain(..=pos);
-                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                        continue;
-                    };
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                        if let Some(delta) = val
-                            .get("delta")
-                            .and_then(|d| d.get("text"))
-                            .and_then(|t| t.as_str())
-                            && !delta.is_empty()
-                        {
-                            full_text.push_str(delta);
-                            on_chunk(delta.to_string());
-                        }
-                        if let Some(n) = val
-                            .get("usage")
-                            .and_then(|u| u.get("output_tokens"))
-                            .and_then(|v| v.as_u64())
-                        {
-                            token_info = Some(format!("{n} output tokens"));
-                        }
+            let mut buf = StreamLineBuffer::default();
+            let mut process_line = |line: String| {
+                let line = line.trim();
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                    return;
+                };
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                    if let Some(delta) = val
+                        .get("delta")
+                        .and_then(|d| d.get("text"))
+                        .and_then(|t| t.as_str())
+                        && !delta.is_empty()
+                    {
+                        full_text.push_str(delta);
+                        on_chunk(delta.to_string());
+                    }
+                    if let Some(n) = val
+                        .get("usage")
+                        .and_then(|u| u.get("output_tokens"))
+                        .and_then(|v| v.as_u64())
+                    {
+                        token_info = Some(format!("{n} output tokens"));
                     }
                 }
+            };
+            while let Some(item) = stream.next().await {
+                let chunk = item.map_err(|e| format!("Anthropic stream error: {e}"))?;
+                for line in buf.push(&chunk) {
+                    process_line(line);
+                }
+            }
+            for line in buf.finish() {
+                process_line(line);
             }
         }
         AiProviderKind::Gemini => {
@@ -423,22 +482,25 @@ where
                 return Err(format!("Gemini error ({status}): {body}"));
             }
             let mut stream = resp.bytes_stream();
-            let mut buf = String::new();
+            let mut buf = StreamLineBuffer::default();
+            let mut process_line = |line: String| {
+                let (delta, tok) = parse_gemini_sse_line(&line);
+                if let Some(d) = delta {
+                    full_text.push_str(&d);
+                    on_chunk(d);
+                }
+                if tok.is_some() {
+                    token_info = tok;
+                }
+            };
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Gemini stream error: {e}"))?;
-                buf.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].to_string();
-                    buf.drain(..=pos);
-                    let (delta, tok) = parse_gemini_sse_line(&line);
-                    if let Some(d) = delta {
-                        full_text.push_str(&d);
-                        on_chunk(d);
-                    }
-                    if tok.is_some() {
-                        token_info = tok;
-                    }
+                for line in buf.push(&chunk) {
+                    process_line(line);
                 }
+            }
+            for line in buf.finish() {
+                process_line(line);
             }
         }
     }
@@ -636,7 +698,7 @@ pub fn extract_proposed_action(raw: &str) -> (String, Option<AiProposedAction>) 
 
 #[cfg(test)]
 mod tests {
-    use super::with_gemini_api_key;
+    use super::{StreamLineBuffer, with_gemini_api_key};
 
     #[test]
     fn gemini_api_key_is_not_in_the_request_url() {
@@ -656,5 +718,25 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some("test-api-key")
         );
+    }
+
+    #[test]
+    fn stream_line_buffer_preserves_utf8_split_across_chunks() {
+        let mut buffer = StreamLineBuffer::default();
+        let bytes = "data: café\n".as_bytes();
+        let split = bytes.iter().position(|byte| *byte == 0xc3).unwrap() + 1;
+
+        assert!(buffer.push(&bytes[..split]).is_empty());
+        assert_eq!(buffer.push(&bytes[split..]), vec!["data: café".to_string()]);
+        assert!(buffer.finish().is_empty());
+    }
+
+    #[test]
+    fn stream_line_buffer_flushes_final_line_without_newline() {
+        let mut buffer = StreamLineBuffer::default();
+
+        assert!(buffer.push(b"data: final").is_empty());
+        assert_eq!(buffer.finish(), vec!["data: final".to_string()]);
+        assert!(buffer.finish().is_empty());
     }
 }

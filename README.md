@@ -173,14 +173,14 @@ This architecture avoids UI freezing and keeps Docker API failures explicit.
 
 The following Windows x86-64 measurements are a development snapshot, not a
 before/after comparison. The executable size is from the latest build; the
-startup and resource samples predate the most recent AI task-lifecycle change.
+startup and resource samples predate the latest AI stream-parser changes.
 The earlier 5.13 MB / 14-test figures were not measured on the same source
 revision and are not comparable.
 
 | Metric | Measurement | Method and limitations |
 |---|---:|---|
 | Release executable | 8,526,336 bytes (8.13 MiB) | Windows GNU x86-64 binary |
-| Workspace tests | 40 passed | `cargo test --workspace --all-targets` on Windows and Linux |
+| Workspace tests | 42 passed | `cargo test --workspace --all-targets` on Windows and Linux |
 | Startup to window | 1.27 s | Single process launch to a nonzero main-window handle |
 | Settled idle CPU | 0.56% | Six 5 s intervals after 30 s warm-up; one separate sample measured 18.71%, so this is not yet stable |
 | Working set / private bytes | 87.0 / 37.3 MiB | Point-in-time at the end of the repeated 30 s idle sample |
