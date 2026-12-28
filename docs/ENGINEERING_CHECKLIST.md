@@ -89,9 +89,11 @@ substitute for validating the current working tree.
 
 ## Environment / Release Notes
 
-- This feature branch is seven commits ahead of `main` at `65a1c6c`; the
-  previously recorded CI run tested only that base commit. The CI checkout and
-  branch triggers are being corrected; the current changes still need a new run.
+- This feature branch is nine commits ahead of `main` at `65a1c6c`; the earlier
+  recorded CI run tested only that base commit. Run `52296668099` failed during
+  checkout on both runners before any build steps, because the runner could not
+  fetch the event SHA. The workflow now fetches the event ref and verifies the
+  checked-out SHA; a rerun is still pending.
 - Remote tag `v0.2.0` exists and points to `f94ea36`. The source candidate is
   being advanced to `0.3.0`; its tag/release is intentionally deferred until
   `main`, CI, Docker Engine, and installer lifecycle gates pass.

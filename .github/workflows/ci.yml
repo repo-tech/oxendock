@@ -16,6 +16,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Verify triggering commit
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          if ($actual -ne $env:GITHUB_SHA) {
+            throw "Checked out $actual, expected $env:GITHUB_SHA"
+          }
 
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -64,6 +74,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Verify triggering commit
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$GITHUB_SHA" ]; then
+            echo "Checked out $actual, expected $GITHUB_SHA" >&2
+            exit 1
+          fi
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
