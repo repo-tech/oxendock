@@ -363,12 +363,20 @@ fn ai_streaming_parsers_handle_all_four_providers_and_malformed_lines() {
     };
 
     // Ollama NDJSON
-    let (d, t) =
+    let (d, t, done) =
         parse_ollama_ndjson_line(r#"{"message":{"content":"hello "},"eval_count":42}"#).unwrap();
     assert_eq!(d.as_deref(), Some("hello "));
     assert_eq!(t.as_deref(), Some("42 output tokens"));
+    assert!(!done);
     assert!(parse_ollama_ndjson_line("not json").is_err());
-    assert_eq!(parse_ollama_ndjson_line("   ").unwrap(), (None, None));
+    assert_eq!(
+        parse_ollama_ndjson_line("   ").unwrap(),
+        (None, None, false)
+    );
+    assert_eq!(
+        parse_ollama_ndjson_line(r#"{"done":true,"eval_count":42}"#).unwrap(),
+        (None, Some("42 output tokens".into()), true)
+    );
     assert!(
         parse_ollama_ndjson_line(r#"{"error":"model unavailable"}"#)
             .unwrap_err()
@@ -407,12 +415,17 @@ fn ai_streaming_parsers_handle_all_four_providers_and_malformed_lines() {
     );
 
     // Anthropic SSE
-    let (d, t) = parse_anthropic_sse_line(
+    let (d, t, done) = parse_anthropic_sse_line(
         r#"data: {"type":"content_block_delta","delta":{"text":"claude "},"usage":{"output_tokens":7}}"#,
     )
     .unwrap();
     assert_eq!(d.as_deref(), Some("claude "));
     assert_eq!(t.as_deref(), Some("7 output tokens"));
+    assert!(!done);
+    assert_eq!(
+        parse_anthropic_sse_line(r#"data: {"type":"message_stop"}"#).unwrap(),
+        (None, None, true)
+    );
     assert!(parse_anthropic_sse_line("data: {bad").is_err());
     assert!(
         parse_anthropic_sse_line(
@@ -424,12 +437,13 @@ fn ai_streaming_parsers_handle_all_four_providers_and_malformed_lines() {
     assert!(parse_anthropic_sse_line(r#"data: {"type":"content_block_delta","delta":3}"#).is_err());
 
     // Gemini SSE
-    let (d, t) = parse_gemini_sse_line(
-        r#"data: {"candidates":[{"content":{"parts":[{"text":"gemini"}]}}],"usageMetadata":{"totalTokenCount":15}}"#,
+    let (d, t, done) = parse_gemini_sse_line(
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"gemini"}]},"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":15}}"#,
     )
     .unwrap();
     assert_eq!(d.as_deref(), Some("gemini"));
     assert_eq!(t.as_deref(), Some("15 tokens"));
+    assert!(done);
     assert!(parse_gemini_sse_line("data: {bad").is_err());
     assert!(
         parse_gemini_sse_line(r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#)

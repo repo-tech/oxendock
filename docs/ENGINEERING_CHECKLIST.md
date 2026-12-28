@@ -29,6 +29,9 @@ substitute for validating the current working tree.
 - [x] Malformed provider events and in-band provider errors now fail the stream
       instead of being silently dropped; parser regression tests cover all four
       providers and Gemini safety blocking.
+- [x] Streaming replies require provider completion markers (Ollama `done`,
+      OpenAI `[DONE]`, Anthropic `message_stop`, Gemini `finishReason`); a local
+      mock test confirms clean early EOF is reported as an error.
 - [x] Google's REST reference documents `streamGenerateContent?alt=sse` as a
       streaming endpoint; the Gemini client uses this native stream, not a unary
       response fallback. [REST reference](https://ai.google.dev/api/generate-content/stream-generate-content)
@@ -53,8 +56,8 @@ substitute for validating the current working tree.
 - [ ] Run a live Gemini stream request with a configured API credential to verify
       end-to-end compatibility; documentation and parser tests alone do not prove
       live provider behavior.
-- [ ] Add local-mock HTTP coverage for mid-stream disconnects and provider switching;
-      review conversation persistence behavior.
+- [ ] Add local-mock coverage for transport-error disconnects across providers;
+      verify provider switching and review conversation persistence behavior.
 - [ ] Audit all 13 sidebar pages, container details, logs, exec, monitoring,
       connection management, settings, and AI controls for real workflows and errors.
 - [ ] Review accessibility, keyboard interactions, loading/empty/error states,

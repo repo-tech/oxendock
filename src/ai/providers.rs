@@ -118,10 +118,12 @@ pub async fn test_connection(profile: &AiProfile, api_key: Option<&str>) -> Resu
 }
 
 /// Parse a single NDJSON line from Ollama `/api/chat` stream.
-pub fn parse_ollama_ndjson_line(line: &str) -> Result<(Option<String>, Option<String>), String> {
+pub fn parse_ollama_ndjson_line(
+    line: &str,
+) -> Result<(Option<String>, Option<String>, bool), String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
-        return Ok((None, None));
+        return Ok((None, None, false));
     }
     let val = serde_json::from_str::<serde_json::Value>(trimmed)
         .map_err(|e| format!("Invalid Ollama NDJSON event: {e}"))?;
@@ -158,7 +160,8 @@ pub fn parse_ollama_ndjson_line(line: &str) -> Result<(Option<String>, Option<St
     if val.get("message").is_none() && val.get("done").is_none() {
         return Err("Invalid Ollama NDJSON event: missing message or done field.".into());
     }
-    Ok((delta, tokens))
+    let done = val.get("done").and_then(|done| done.as_bool()) == Some(true);
+    Ok((delta, tokens, done))
 }
 
 /// Parse a single SSE line from OpenAI / OpenAI-compatible `/chat/completions` stream.
@@ -213,12 +216,14 @@ pub fn parse_openai_sse_line(line: &str) -> Result<(Option<String>, Option<Strin
 }
 
 /// Parse a single SSE line from Anthropic `/messages` stream.
-pub fn parse_anthropic_sse_line(line: &str) -> Result<(Option<String>, Option<String>), String> {
+pub fn parse_anthropic_sse_line(
+    line: &str,
+) -> Result<(Option<String>, Option<String>, bool), String> {
     let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
-        return Ok((None, None));
+        return Ok((None, None, false));
     };
     if data.is_empty() {
-        return Ok((None, None));
+        return Ok((None, None, false));
     }
     let val = serde_json::from_str::<serde_json::Value>(data)
         .map_err(|e| format!("Invalid Anthropic SSE event: {e}"))?;
@@ -248,16 +253,17 @@ pub fn parse_anthropic_sse_line(line: &str) -> Result<(Option<String>, Option<St
         .and_then(|u| u.get("output_tokens"))
         .and_then(|v| v.as_u64())
         .map(|n| format!("{n} output tokens"));
-    Ok((delta, tokens))
+    let done = val.get("type").and_then(|kind| kind.as_str()) == Some("message_stop");
+    Ok((delta, tokens, done))
 }
 
 /// Parse a single SSE line from Google Gemini `:streamGenerateContent?alt=sse`.
-pub fn parse_gemini_sse_line(line: &str) -> Result<(Option<String>, Option<String>), String> {
+pub fn parse_gemini_sse_line(line: &str) -> Result<(Option<String>, Option<String>, bool), String> {
     let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
-        return Ok((None, None));
+        return Ok((None, None, false));
     };
     if data.is_empty() {
-        return Ok((None, None));
+        return Ok((None, None, false));
     }
     let val = serde_json::from_str::<serde_json::Value>(data)
         .map_err(|e| format!("Invalid Gemini SSE event: {e}"))?;
@@ -314,7 +320,20 @@ pub fn parse_gemini_sse_line(line: &str) -> Result<(Option<String>, Option<Strin
         .and_then(|u| u.get("totalTokenCount"))
         .and_then(|v| v.as_u64())
         .map(|t| format!("{t} tokens"));
-    Ok((delta, tokens))
+    let done = val
+        .get("candidates")
+        .and_then(|candidates| candidates.as_array())
+        .is_some_and(|candidates| {
+            candidates.iter().any(|candidate| {
+                candidate
+                    .get("finishReason")
+                    .and_then(|reason| reason.as_str())
+                    .is_some_and(|reason| {
+                        !reason.is_empty() && reason != "FINISH_REASON_UNSPECIFIED"
+                    })
+            })
+        });
+    Ok((delta, tokens, done))
 }
 
 fn provider_stream_error(value: &serde_json::Value) -> Option<String> {
@@ -414,8 +433,8 @@ where
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| -> Result<(), String> {
-                let (delta, tokens) = parse_ollama_ndjson_line(&line)?;
+            let mut process_line = |line: String| -> Result<bool, String> {
+                let (delta, tokens, done) = parse_ollama_ndjson_line(&line)?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -423,16 +442,31 @@ where
                 if tokens.is_some() {
                     token_info = tokens;
                 }
-                Ok(())
+                Ok(done)
             };
+            let mut done = false;
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Ollama stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    process_line(line)?;
+                    if process_line(line)? {
+                        done = true;
+                        break;
+                    }
+                }
+                if done {
+                    break;
                 }
             }
-            for line in buf.finish() {
-                process_line(line)?;
+            if !done {
+                for line in buf.finish() {
+                    if process_line(line)? {
+                        done = true;
+                        break;
+                    }
+                }
+            }
+            if !done {
+                return Err("Ollama stream ended before the final done event.".into());
             }
         }
         AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
@@ -487,9 +521,13 @@ where
             if !done {
                 for line in buf.finish() {
                     if process_line(line)? {
+                        done = true;
                         break;
                     }
                 }
+            }
+            if !done {
+                return Err("API stream ended before the [DONE] marker.".into());
             }
         }
         AiProviderKind::Anthropic => {
@@ -517,8 +555,8 @@ where
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| -> Result<(), String> {
-                let (delta, tokens) = parse_anthropic_sse_line(&line)?;
+            let mut process_line = |line: String| -> Result<bool, String> {
+                let (delta, tokens, done) = parse_anthropic_sse_line(&line)?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -526,16 +564,31 @@ where
                 if tokens.is_some() {
                     token_info = tokens;
                 }
-                Ok(())
+                Ok(done)
             };
+            let mut done = false;
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Anthropic stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    process_line(line)?;
+                    if process_line(line)? {
+                        done = true;
+                        break;
+                    }
+                }
+                if done {
+                    break;
                 }
             }
-            for line in buf.finish() {
-                process_line(line)?;
+            if !done {
+                for line in buf.finish() {
+                    if process_line(line)? {
+                        done = true;
+                        break;
+                    }
+                }
+            }
+            if !done {
+                return Err("Anthropic stream ended before the message_stop event.".into());
             }
         }
         AiProviderKind::Gemini => {
@@ -564,8 +617,8 @@ where
             }
             let mut stream = resp.bytes_stream();
             let mut buf = StreamLineBuffer::default();
-            let mut process_line = |line: String| -> Result<(), String> {
-                let (delta, tokens) = parse_gemini_sse_line(&line)?;
+            let mut process_line = |line: String| -> Result<bool, String> {
+                let (delta, tokens, done) = parse_gemini_sse_line(&line)?;
                 if let Some(delta) = delta {
                     full_text.push_str(&delta);
                     on_chunk(delta);
@@ -573,16 +626,31 @@ where
                 if tokens.is_some() {
                     token_info = tokens;
                 }
-                Ok(())
+                Ok(done)
             };
+            let mut done = false;
             while let Some(item) = stream.next().await {
                 let chunk = item.map_err(|e| format!("Gemini stream error: {e}"))?;
                 for line in buf.push(&chunk) {
-                    process_line(line)?;
+                    if process_line(line)? {
+                        done = true;
+                        break;
+                    }
+                }
+                if done {
+                    break;
                 }
             }
-            for line in buf.finish() {
-                process_line(line)?;
+            if !done {
+                for line in buf.finish() {
+                    if process_line(line)? {
+                        done = true;
+                        break;
+                    }
+                }
+            }
+            if !done {
+                return Err("Gemini stream ended without a final finishReason.".into());
             }
         }
     }
@@ -780,7 +848,9 @@ pub fn extract_proposed_action(raw: &str) -> (String, Option<AiProposedAction>) 
 
 #[cfg(test)]
 mod tests {
-    use super::{StreamLineBuffer, with_gemini_api_key};
+    use super::{
+        AiProfile, AiProviderKind, StreamLineBuffer, send_chat_streaming, with_gemini_api_key,
+    };
 
     #[test]
     fn gemini_api_key_is_not_in_the_request_url() {
@@ -820,5 +890,43 @@ mod tests {
         assert!(buffer.push(b"data: final").is_empty());
         assert_eq!(buffer.finish(), vec!["data: final".to_string()]);
         assert!(buffer.finish().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ollama_stream_without_final_event_returns_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            assert_ne!(socket.read(&mut request).await.unwrap(), 0);
+
+            let body = "{\"message\":{\"content\":\"partial\"},\"done\":false}\n";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let profile = AiProfile {
+            id: "stream-test".into(),
+            label: "Stream test".into(),
+            kind: AiProviderKind::Ollama,
+            endpoint: format!("http://{address}"),
+            model: "test-model".into(),
+            has_api_key: false,
+        };
+        let result = send_chat_streaming(&profile, None, "test prompt", None, |_| {}).await;
+        server.await.unwrap();
+
+        assert!(
+            result
+                .unwrap_err()
+                .contains("ended before the final done event")
+        );
     }
 }
