@@ -24,6 +24,7 @@ pub struct OxenDockApp {
     event_rx: mpsc::Receiver<Event>,
     last_host_refresh: Option<Instant>,
     last_inventory_refresh: Option<Instant>,
+    last_daemon_refresh: Option<Instant>,
     last_stats_refresh: Option<Instant>,
     last_df_refresh: Option<Instant>,
     last_reconnect_attempt: Option<Instant>,
@@ -44,6 +45,7 @@ impl OxenDockApp {
             event_rx,
             last_host_refresh: None,
             last_inventory_refresh: None,
+            last_daemon_refresh: None,
             last_stats_refresh: None,
             last_df_refresh: None,
             last_reconnect_attempt: None,
@@ -66,6 +68,7 @@ impl OxenDockApp {
         let now = Instant::now();
         self.last_host_refresh = Some(now);
         self.last_inventory_refresh = Some(now);
+        self.last_daemon_refresh = Some(now);
         self.last_df_refresh = Some(now);
         self.last_reconnect_attempt = Some(now);
     }
@@ -80,14 +83,18 @@ impl eframe::App for OxenDockApp {
             self.last_theme = self.state.settings.theme;
         }
 
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+
         // Keyboard shortcuts for workspace navigation and refresh.
         self.handle_shortcuts(ctx);
 
         // Drain all pending background events without blocking the render loop.
-        self.process_events(ctx);
+        self.process_events(ctx, minimized);
 
-        // Adaptive, non-blocking polling based on active page and engine state.
-        self.maybe_poll(ctx);
+        // Adaptive, non-blocking polling based on active page, minimized state, and engine state.
+        if !minimized {
+            self.maybe_poll(ctx);
+        }
 
         // Left collapsible sidebar navigation.
         let sidebar_width = if self.state.sidebar_collapsed {
@@ -152,16 +159,26 @@ impl eframe::App for OxenDockApp {
             }
         }
 
-        // Request a gentle background repaint so timers fire without busy-spinning.
-        let repaint_interval = if self.state.log_streaming
-            || self.state.terminal.active
-            || self.state.image_transfer.as_ref().is_some_and(|t| t.active)
-        {
-            Duration::from_millis(120)
-        } else {
-            Duration::from_millis(1_000)
-        };
-        ctx.request_repaint_after(repaint_interval);
+        // Demand-driven repaint scheduling: sleep until the next active stream or poll interval.
+        if !minimized {
+            let repaint_interval = if self.state.log_streaming
+                || self.state.terminal.active
+                || self.state.image_transfer.as_ref().is_some_and(|t| t.active)
+            {
+                Duration::from_millis(120)
+            } else if self.state.page == Page::ResourceMonitor
+                || (self.state.page == Page::Containers
+                    && self.state.container_detail_tab == ContainerDetailTab::Stats
+                    && self.state.active_container_id.is_some())
+            {
+                Duration::from_millis(constants::ACTIVE_STATS_REFRESH_MS)
+            } else if self.state.page == Page::Dashboard {
+                Duration::from_millis(self.state.settings.system_refresh_ms.max(2_000))
+            } else {
+                Duration::from_millis(constants::INACTIVE_REFRESH_MS)
+            };
+            ctx.request_repaint_after(repaint_interval);
+        }
     }
 }
 
@@ -216,8 +233,37 @@ impl OxenDockApp {
     }
 
     fn switch_page(&mut self, page: Page) {
-        if self.state.page == page {
+        let prev = self.state.page;
+        if prev == page {
             return;
+        }
+        // Release heavy page-specific inspect/search payloads when leaving a page.
+        match prev {
+            Page::Containers => {
+                if self.state.log_streaming {
+                    let _ = self.command_tx.try_send(Command::StopLogStream);
+                    self.state.log_streaming = false;
+                }
+                if self.state.terminal.active {
+                    let _ = self.command_tx.try_send(Command::StopExecSession);
+                    self.state.terminal.active = false;
+                }
+                self.state.inspected_container = None;
+            }
+            Page::LocalImages => {
+                self.state.inspected_image = None;
+                self.state.image_history.clear();
+            }
+            Page::Volumes => {
+                self.state.inspected_volume = None;
+            }
+            Page::Networks => {
+                self.state.inspected_network = None;
+            }
+            Page::CloudHub => {
+                self.state.cloud_results.clear();
+            }
+            _ => {}
         }
         self.state.set_page(page);
         if self.state.engine_status.is_connected() {
@@ -249,7 +295,7 @@ impl OxenDockApp {
         }
     }
 
-    fn process_events(&mut self, ctx: &egui::Context) {
+    fn process_events(&mut self, ctx: &egui::Context, minimized: bool) {
         let mut repaint = false;
         while let Ok(event) = self.event_rx.try_recv() {
             repaint = true;
@@ -460,14 +506,14 @@ impl OxenDockApp {
                 }
             }
         }
-        if repaint {
+        if repaint && !minimized {
             ctx.request_repaint();
         }
     }
 
     /// Adaptive polling: avoids unnecessary API calls and uses exponential backoff when offline.
     fn maybe_poll(&mut self, _ctx: &egui::Context) {
-        let base_ms = self.state.settings.system_refresh_ms.max(1_000);
+        let base_ms = self.state.settings.system_refresh_ms.max(2_000);
         let is_connected = self.state.engine_status.is_connected();
 
         // 1. Host system metrics (moderate on Dashboard/Resources, slower elsewhere).
@@ -481,6 +527,23 @@ impl OxenDockApp {
         {
             self.last_host_refresh = Some(Instant::now());
             let _ = self.command_tx.try_send(Command::RefreshSystemInformation);
+        }
+
+        // 1b. Daemon health check (15s when connected, 30s when disconnected).
+        let daemon_interval = if matches!(
+            self.state.daemon_status,
+            crate::daemon::DaemonStatus::Connected
+        ) {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_secs(30)
+        };
+        if self
+            .last_daemon_refresh
+            .is_none_or(|t| t.elapsed() >= daemon_interval)
+        {
+            self.last_daemon_refresh = Some(Instant::now());
+            let _ = self.command_tx.try_send(Command::RefreshDaemon);
         }
 
         // 2. When disconnected, reconnect with exponential backoff (never hammer every frame!).
@@ -504,27 +567,17 @@ impl OxenDockApp {
             return;
         }
 
-        // 3. Connected: refresh relevant inventory based on active page.
-        let inv_interval = match self.state.page {
-            Page::Dashboard
-            | Page::Containers
-            | Page::LocalImages
-            | Page::Volumes
-            | Page::Networks => Duration::from_millis(base_ms),
-            _ => Duration::from_millis(constants::INACTIVE_REFRESH_MS),
-        };
+        // 3. Connected: Docker Engine event stream handles real-time lifecycle updates;
+        //    keep a lightweight 15s heartbeat ping + active page inventory sync.
+        let inv_interval = Duration::from_millis(constants::INACTIVE_REFRESH_MS);
         if self
             .last_inventory_refresh
             .is_none_or(|t| t.elapsed() >= inv_interval)
         {
             self.last_inventory_refresh = Some(Instant::now());
             let _ = self.command_tx.try_send(Command::PingDocker);
-            let _ = self.command_tx.try_send(Command::RefreshDaemon);
             match self.state.page {
-                Page::Dashboard => {
-                    let _ = self.command_tx.try_send(Command::ListContainers);
-                }
-                Page::Containers => {
+                Page::Dashboard | Page::Containers => {
                     let _ = self.command_tx.try_send(Command::ListContainers);
                 }
                 Page::LocalImages => {

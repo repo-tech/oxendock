@@ -378,21 +378,37 @@ pub fn render_dashboard(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Se
                         .color(theme::muted_fg()),
                     );
                 } else {
-                    let mut preview: Vec<_> = state.containers.clone();
-                    preview.sort_by_key(|c| {
-                        if c.state == Some(ContainerSummaryStateEnum::RUNNING) {
+                    let mut indices: Vec<usize> = (0..state.containers.len()).collect();
+                    indices.sort_by_key(|&idx| {
+                        if state.containers[idx].state == Some(ContainerSummaryStateEnum::RUNNING) {
                             0
                         } else {
                             1
                         }
                     });
-                    for c in preview.iter().take(6) {
-                        let id = c.id.clone().unwrap_or_default();
-                        let name = container_display_name(c).to_string();
-                        let is_running = c.state == Some(ContainerSummaryStateEnum::RUNNING);
+                    let top_items: Vec<(
+                        String,
+                        String,
+                        Option<ContainerSummaryStateEnum>,
+                        String,
+                    )> = indices
+                        .into_iter()
+                        .take(6)
+                        .map(|idx| {
+                            let c = &state.containers[idx];
+                            (
+                                c.id.clone().unwrap_or_default(),
+                                container_display_name(c).to_string(),
+                                c.state,
+                                c.status.clone().unwrap_or_else(|| "-".into()),
+                            )
+                        })
+                        .collect();
+                    for (id, name, c_state, c_status) in top_items {
+                        let is_running = c_state == Some(ContainerSummaryStateEnum::RUNNING);
                         let color = if is_running {
                             theme::ok_color()
-                        } else if c.state == Some(ContainerSummaryStateEnum::PAUSED) {
+                        } else if c_state == Some(ContainerSummaryStateEnum::PAUSED) {
                             theme::warn_color()
                         } else {
                             theme::muted_fg()
@@ -414,7 +430,7 @@ pub fn render_dashboard(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Se
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
-                                        egui::RichText::new(c.status.as_deref().unwrap_or("-"))
+                                        egui::RichText::new(&c_status)
                                             .size(11.0)
                                             .color(theme::muted_fg()),
                                     );

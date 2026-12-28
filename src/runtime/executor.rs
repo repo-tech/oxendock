@@ -17,7 +17,7 @@ use crate::docker::{DockerService, compose, containers, exec, images, networks, 
 use crate::runtime::events::{Command, Event};
 use crate::state::app_state::{ActivityEntry, EngineStatus, current_clock_hms};
 use crate::state::settings::Settings;
-use crate::system::{SystemMonitor, gather_all_disks, gather_disk_info};
+use crate::system::SystemMonitor;
 use bollard::query_parameters::{
     CreateImageOptionsBuilder, LogsOptionsBuilder, PushImageOptionsBuilder,
 };
@@ -141,22 +141,18 @@ impl Runtime {
                         let tx = event_tx.clone();
                         tokio::spawn(async move {
                             let res = tokio::task::spawn_blocking(move || {
-                                let host = monitor.lock().ok().map(|mut m| m.sample());
-                                let disk = gather_disk_info();
-                                let all_disks = gather_all_disks();
-                                (host, disk, all_disks)
+                                monitor.lock().ok().map(|mut m| m.sample())
                             })
                             .await;
                             match res {
-                                Ok((host, disk, all_disks)) => {
-                                    if let Some(h) = host {
-                                        emit(&tx, Event::HostMetricsUpdated(h));
-                                    }
+                                Ok(Some((host, disk, all_disks))) => {
+                                    emit(&tx, Event::HostMetricsUpdated(host));
                                     if let Some(d) = disk {
                                         emit(&tx, Event::SystemInformationUpdated(d));
                                     }
                                     emit(&tx, Event::AllDisksUpdated(all_disks));
                                 }
+                                Ok(None) => {}
                                 Err(err) => emit_error(
                                     &tx,
                                     "System metrics refresh",
@@ -1509,6 +1505,7 @@ fn spawn_refresh_inventories(service: DockerService, tx: mpsc::Sender<Event>) {
 fn spawn_docker_events_stream(service: DockerService, tx: mpsc::Sender<Event>) -> AbortHandle {
     let handle = tokio::spawn(async move {
         let mut stream = service.client().events(None);
+        let mut last_refresh = std::time::Instant::now() - std::time::Duration::from_secs(5);
         while let Some(item) = stream.next().await {
             match item {
                 Ok(evt) => {
@@ -1537,12 +1534,39 @@ fn spawn_docker_events_stream(service: DockerService, tx: mpsc::Sender<Event>) -
                             &tx,
                             Event::ActivityEvent(ActivityEntry {
                                 timestamp: current_clock_hms(),
-                                kind,
+                                kind: kind.clone(),
                                 action,
                                 target,
                                 detail,
                             }),
                         );
+                        if last_refresh.elapsed() >= std::time::Duration::from_millis(500) {
+                            last_refresh = std::time::Instant::now();
+                            let client = service.client();
+                            match kind.as_str() {
+                                "container" => {
+                                    if let Ok(list) = containers::list_all(client).await {
+                                        emit(&tx, Event::ContainerList(list));
+                                    }
+                                }
+                                "image" => {
+                                    if let Ok(list) = images::list_all(client).await {
+                                        emit(&tx, Event::ImageList(list));
+                                    }
+                                }
+                                "volume" => {
+                                    if let Ok(list) = volumes::list_all(client).await {
+                                        emit(&tx, Event::VolumeList(list));
+                                    }
+                                }
+                                "network" => {
+                                    if let Ok(list) = networks::list_all(client).await {
+                                        emit(&tx, Event::NetworkList(list));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
                     }
                 }
                 Err(_) => break,
