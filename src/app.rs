@@ -149,6 +149,12 @@ impl eframe::App for OxenDockApp {
         // Notifications popover window.
         ui::topbar::render_notifications_window(ctx, &mut self.state);
 
+        // Command Palette (Ctrl+K).
+        ui::command_palette::render_command_palette(ctx, &mut self.state, &self.command_tx);
+
+        // Drag-and-drop Compose YAML or .env files.
+        self.handle_dropped_files(ctx);
+
         // Global destructive-action confirmation modal.
         if let Some(action) = self.state.confirm_action.clone()
             && let Some(confirmed) = ui::components::render_confirm_dialog(ctx, &action)
@@ -184,6 +190,11 @@ impl eframe::App for OxenDockApp {
 
 impl OxenDockApp {
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(egui::Key::K)) {
+            self.state.command_palette_open = !self.state.command_palette_open;
+            self.state.command_palette_query.clear();
+            return;
+        }
         if ctx.wants_keyboard_input() {
             return;
         }
@@ -208,7 +219,7 @@ impl OxenDockApp {
             } else if i.key_pressed(egui::Key::Num8) {
                 Some(Page::CloudHub)
             } else if i.key_pressed(egui::Key::Num9) {
-                Some(Page::ResourceMonitor)
+                Some(Page::OxenAi)
             } else if i.key_pressed(egui::Key::Comma) {
                 Some(Page::Settings)
             } else {
@@ -504,6 +515,88 @@ impl OxenDockApp {
                     self.state.cloud_loading = false;
                     self.state.cloud_results = results;
                 }
+                Event::ComposeFilePicked(path) => {
+                    let s = path.display().to_string();
+                    self.state.compose_file_path = s.clone();
+                    self.state.compose_preview = std::fs::read_to_string(&path).unwrap_or_default();
+                    self.state.settings.push_recent_compose(&s);
+                    self.state.set_page(Page::Compose);
+                }
+                Event::EnvFileImported(pairs) => {
+                    let count = pairs.len();
+                    for (k, v) in pairs {
+                        self.state
+                            .create_container_spec
+                            .env
+                            .retain(|e| e.split_once('=').map(|(ek, _)| ek != k).unwrap_or(true));
+                        self.state
+                            .create_container_spec
+                            .env
+                            .push(format!("{k}={v}"));
+                    }
+                    self.state.push_notification(
+                        NotificationLevel::Success,
+                        "Environment imported",
+                        format!("Loaded {count} variable(s) from .env file."),
+                    );
+                }
+                Event::MountFolderPicked(folder) => {
+                    let dest = if self.state.create_mount_dest.trim().is_empty() {
+                        "/app"
+                    } else {
+                        self.state.create_mount_dest.trim()
+                    };
+                    self.state
+                        .create_container_spec
+                        .mounts
+                        .push(format!("{folder}:{dest}"));
+                }
+                Event::OllamaModelsDetected(res) => match res {
+                    Ok(models) => {
+                        self.state.ai_ollama_models = models.clone();
+                        if let Some(first) = models.first()
+                            && self.state.ai_new_model.is_empty()
+                        {
+                            self.state.ai_new_model = first.clone();
+                        }
+                        self.state.ai_status_message =
+                            Some(format!("Detected Ollama with {} model(s).", models.len()));
+                    }
+                    Err(e) => {
+                        self.state.ai_status_message = Some(e);
+                    }
+                },
+                Event::AiConnectionResult(res) => match res {
+                    Ok(msg) => {
+                        self.state.ai_status_message = Some(msg);
+                    }
+                    Err(e) => {
+                        self.state.ai_status_message = Some(format!("Connection failed: {e}"));
+                    }
+                },
+                Event::AiChatResult(res) => {
+                    self.state.ai_loading = false;
+                    match res {
+                        Ok(reply) => {
+                            self.state.ai_messages.push(crate::ai::AiMessage {
+                                role: crate::ai::AiRole::Assistant,
+                                content: reply.text,
+                                timestamp: current_clock_hms(),
+                                token_info: reply.token_info,
+                                proposed_action: reply.proposed_action,
+                                action_executed: false,
+                            });
+                        }
+                        Err(e) => {
+                            self.state.ai_status_message = Some(e.clone());
+                            self.state.push_notification(
+                                NotificationLevel::Error,
+                                "Oxen AI error",
+                                e,
+                            );
+                        }
+                    }
+                }
             }
         }
         if repaint && !minimized {
@@ -722,6 +815,38 @@ impl OxenDockApp {
         }
     }
 
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for file in dropped {
+            if let Some(path) = file.path {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if name.ends_with(".yml") || name.ends_with(".yaml") {
+                    let s = path.display().to_string();
+                    self.state.compose_file_path = s.clone();
+                    self.state.compose_preview = std::fs::read_to_string(&path).unwrap_or_default();
+                    self.state.settings.push_recent_compose(&s);
+                    self.state.set_page(Page::Compose);
+                } else if name.ends_with(".env")
+                    && let Ok(content) = std::fs::read_to_string(&path)
+                {
+                    let pairs = crate::system::dialogs::parse_dotenv(&content);
+                    for (k, v) in pairs {
+                        self.state
+                            .create_container_spec
+                            .env
+                            .push(format!("{k}={v}"));
+                    }
+                    self.state.set_page(Page::Containers);
+                    self.state.create_container_open = true;
+                }
+            }
+        }
+    }
+
     fn render_current_page(&mut self, ui: &mut egui::Ui) {
         match self.state.page {
             Page::Dashboard => {
@@ -737,6 +862,10 @@ impl OxenDockApp {
             Page::Registries => ui::registries::render_registries(ui, &mut self.state),
             Page::CloudHub => {
                 ui::cloud_hub::render_cloud_hub(ui, &mut self.state, &self.command_tx)
+            }
+            Page::OxenAi => ui::oxen_ai::render_oxen_ai(ui, &mut self.state, &self.command_tx),
+            Page::CommandCenter => {
+                ui::command_palette::render_command_center(ui, &mut self.state, &self.command_tx)
             }
             Page::ResourceMonitor => {
                 ui::resources::render_resources(ui, &self.state, &self.command_tx)

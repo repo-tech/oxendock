@@ -28,10 +28,12 @@ Host metrics: sysinfo 0.33
 | Image lifecycle & real per-layer progress | Implemented | `src/docker/images.rs` |
 | Volume CRUD & mount cross-referencing | Implemented | `src/docker/volumes.rs` |
 | Network CRUD, IPAM, attach/detach | Implemented | `src/docker/networks.rs` |
-| Docker Compose detection & lifecycle | Implemented | `src/docker/compose.rs` |
+| Compose discovery & lifecycle | Implemented | `src/docker/compose.rs` |
 | Registry profiles & Windows Credential Manager | Implemented | `src/cloud/authentication.rs` |
 | Cloud Hub Docker Hub search | Implemented | `src/cloud/{docker_hub,search}.rs` |
-| WSL2 backend / native OCI runtime | Not implemented | Future roadmap; OxenDock manages an external Docker Engine |
+| Oxen AI (Ollama, OpenAI, Anthropic, Gemini) | Implemented | `src/ai/{mod,context,providers}.rs`, `src/ui/oxen_ai.rs` |
+| Command Palette (`Ctrl+K`) & Vector Icons | Implemented | `src/ui/{command_palette,icons}.rs` |
+| Future RUX lightweight container runtime | Not implemented (boundary only) | Separate future project; OxenDock manages an existing Docker Engine |
 
 ## Current Runtime Flow
 

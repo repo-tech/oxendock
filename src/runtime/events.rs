@@ -1,5 +1,6 @@
 //! Application commands and events exchanged between UI and background runtime.
 
+use crate::ai::{AiProfile, providers::AiReply};
 use crate::cloud::search::RegistrySearchResult;
 use crate::docker::compose::{ComposeAction, ComposeEnvironment, ComposeProject};
 use crate::docker::connection::{DockerStorageSummary, EngineMetadata, StructuredError};
@@ -117,6 +118,20 @@ pub enum Command {
 
     // Cloud Hub / Registry search
     SearchDockerHub(String),
+
+    // Native OS Pickers (non-blocking)
+    PickComposeFile,
+    PickEnvFile,
+    PickMountFolder,
+
+    // Oxen AI
+    DetectOllama(String),
+    TestAiConnection(AiProfile),
+    SendAiPrompt {
+        profile: AiProfile,
+        prompt: String,
+        docker_context: Option<String>,
+    },
 }
 
 /// Events produced by the background runtime and consumed by the UI.
@@ -200,6 +215,16 @@ pub enum Event {
 
     // Cloud Hub
     CloudSearchResults(Vec<RegistrySearchResult>),
+
+    // Native OS Pickers
+    ComposeFilePicked(std::path::PathBuf),
+    EnvFileImported(Vec<(String, String)>),
+    MountFolderPicked(String),
+
+    // Oxen AI
+    OllamaModelsDetected(Result<Vec<String>, String>),
+    AiConnectionResult(Result<String, String>),
+    AiChatResult(Result<AiReply, String>),
 }
 
 impl From<DiskInfo> for Event {

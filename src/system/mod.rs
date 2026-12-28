@@ -3,6 +3,7 @@
 //! No simulated or hardcoded metrics.
 
 pub mod cpu;
+pub mod dialogs;
 pub mod disk;
 pub mod memory;
 

@@ -249,19 +249,64 @@ impl StructuredError {
                 retryable: false,
                 raw_detail: detail.to_string(),
             }
+        } else if lower.contains("429")
+            || lower.contains("toomanyrequests")
+            || lower.contains("rate limit")
+        {
+            Self {
+                title: "Registry rate limit reached".into(),
+                what_happened: format!("{context}: the registry rate-limited this request."),
+                likely_cause:
+                    "Anonymous Docker Hub pull quota was exceeded for your IP address.".into(),
+                suggested_action:
+                    "Sign in with a Docker Hub account on the Registries page or wait before retrying."
+                        .into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("manifest unknown")
+            || (lower.contains("not found") && lower.contains("manifest"))
+            || lower.contains("repository does not exist")
+            || lower.contains("pull access denied") && lower.contains("does not exist")
+        {
+            Self {
+                title: "Image or tag not found".into(),
+                what_happened: format!("{context}: the requested image or tag does not exist."),
+                likely_cause:
+                    "The repository name, tag, or registry path may be misspelled or private."
+                        .into(),
+                suggested_action:
+                    "Verify the image name and tag (or sign in if it is a private repository)."
+                        .into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
         } else if lower.contains("unauthorized")
             || lower.contains("authentication required")
-            || lower.contains("pull access denied")
+            || lower.contains("401")
+            || lower.contains("403")
             || lower.contains("denied: requested access")
         {
             Self {
                 title: "Registry authentication failed".into(),
-                what_happened: format!("{context}: registry rejected the request."),
+                what_happened: format!("{context}: registry rejected the credentials or access."),
                 likely_cause:
-                    "The image may be private, credentials may be missing or expired, or the repository name is wrong."
+                    "Credentials may be missing, expired, or lack permission for this repository."
                         .into(),
                 suggested_action:
-                    "Sign in to the registry on the Registries page or verify the repository name and tag."
+                    "Sign in or update your token on the Registries page, then retry.".into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("mount denied") || lower.contains("invalid bind mount") {
+            Self {
+                title: "Bind mount path incompatible".into(),
+                what_happened: format!("{context}: Docker rejected the bind mount source path."),
+                likely_cause:
+                    "The host folder path format does not match the connected Docker Engine OS or the path does not exist."
+                        .into(),
+                suggested_action:
+                    "Use 'Browse Folder' to select an existing host directory and verify Docker Desktop file sharing."
                         .into(),
                 retryable: false,
                 raw_detail: detail.to_string(),

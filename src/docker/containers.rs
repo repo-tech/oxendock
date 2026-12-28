@@ -140,6 +140,10 @@ pub struct CreateContainerSpec {
 
 impl CreateContainerSpec {
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_for_daemon("linux")
+    }
+
+    pub fn validate_for_daemon(&self, daemon_os_type: &str) -> Result<(), String> {
         if self.image.trim().is_empty() {
             return Err("Image reference is required (e.g. nginx:alpine).".into());
         }
@@ -159,10 +163,23 @@ impl CreateContainerSpec {
                 ));
             }
         }
+        for mount in &self.mounts {
+            let trimmed = mount.trim();
+            if !trimmed.is_empty() {
+                resolve_mount_spec(trimmed, daemon_os_type)?;
+            }
+        }
         Ok(())
     }
 
     pub fn build_body(&self) -> (Option<String>, ContainerCreateBody) {
+        self.build_body_for_daemon("linux")
+    }
+
+    pub fn build_body_for_daemon(
+        &self,
+        daemon_os_type: &str,
+    ) -> (Option<String>, ContainerCreateBody) {
         let name = {
             let n = self.name.trim();
             if n.is_empty() {
@@ -205,8 +222,9 @@ impl CreateContainerSpec {
         let binds: Vec<String> = self
             .mounts
             .iter()
-            .map(|m| m.trim().to_string())
+            .map(|m| m.trim())
             .filter(|m| !m.is_empty())
+            .map(|m| resolve_mount_spec(m, daemon_os_type).unwrap_or_else(|_| m.to_string()))
             .collect();
 
         let cmd = {
@@ -274,6 +292,95 @@ impl CreateContainerSpec {
 
         (name, body)
     }
+}
+
+/// Parse and validate a bind mount or named-volume string (`source:destination[:mode]`),
+/// handling Windows drive-letter paths (`C:\Users\dev\app:/app`) and translating
+/// `/mnt/<drive>/...` paths when connected to a Windows-hosted Docker Desktop engine.
+pub fn resolve_mount_spec(raw: &str, daemon_os_type: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Mount specification cannot be empty.".into());
+    }
+
+    // Split into (source, dest, optional_mode) without breaking on `C:\...` drive colon.
+    let bytes = trimmed.as_bytes();
+    let has_win_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+
+    let (source, rest) = if has_win_drive {
+        let after_drive = &trimmed[2..];
+        let (src_rest, dst_part) = after_drive.split_once(':').ok_or_else(|| {
+            format!(
+                "Invalid mount '{trimmed}'. Expected HOST_PATH:CONTAINER_PATH (e.g. C:\\app:/app)."
+            )
+        })?;
+        (format!("{}{}", &trimmed[..2], src_rest), dst_part)
+    } else {
+        let (src, dst) = trimmed.split_once(':').ok_or_else(|| {
+            format!(
+                "Invalid mount '{trimmed}'. Expected SOURCE:CONTAINER_PATH (e.g. data_vol:/data)."
+            )
+        })?;
+        (src.to_string(), dst)
+    };
+
+    let (dest, mode) = match rest.split_once(':') {
+        Some((d, m)) => (d.trim(), Some(m.trim())),
+        None => (rest.trim(), None),
+    };
+    if dest.is_empty() {
+        return Err(format!(
+            "Container destination path is missing in '{trimmed}'."
+        ));
+    }
+
+    let mut resolved_source = source.trim().to_string();
+    let is_bind_path = has_win_drive
+        || resolved_source.starts_with('/')
+        || resolved_source.starts_with('\\')
+        || resolved_source.starts_with('.');
+
+    if is_bind_path {
+        // On Windows host, translate `/mnt/<drive>/...` if that Windows path exists,
+        // preventing `mount denied: the source path "/mnt/c/..." doesn't contain colon`.
+        #[cfg(windows)]
+        if let Some(after_mnt) = resolved_source.strip_prefix("/mnt/")
+            && let Some((drive, tail)) = after_mnt.split_once('/')
+            && drive.len() == 1
+            && drive.chars().all(|c| c.is_ascii_alphabetic())
+        {
+            let win_candidate = format!(
+                "{}:\\{}",
+                drive.to_ascii_uppercase(),
+                tail.replace('/', "\\")
+            );
+            if std::path::Path::new(&win_candidate).exists() {
+                resolved_source = win_candidate;
+            } else {
+                return Err(format!(
+                    "WSL path '{resolved_source}' cannot be mounted directly by Windows Docker Desktop and '{win_candidate}' does not exist. Select a Windows folder via Browse."
+                ));
+            }
+        }
+
+        if daemon_os_type.eq_ignore_ascii_case("windows") && resolved_source.starts_with('/') {
+            return Err(format!(
+                "Linux-style path '{resolved_source}' is incompatible with a Windows-container Docker Engine. Use a Windows path like C:\\path."
+            ));
+        }
+    }
+
+    let mut out = format!("{resolved_source}:{dest}");
+    if let Some(m) = mode
+        && !m.is_empty()
+    {
+        out.push(':');
+        out.push_str(m);
+    }
+    Ok(out)
 }
 
 /// Minimal quote-aware argument splitter for container command overrides.

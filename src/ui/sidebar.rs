@@ -1,7 +1,8 @@
-//! Compact, collapsible grouped navigation sidebar.
+//! Compact, collapsible grouped navigation sidebar with native vector icons.
 
 use crate::daemon::DaemonStatus;
 use crate::state::app_state::{AppState, EngineStatus, NavGroup, Page};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 
 pub fn render_sidebar(ui: &mut egui::Ui, state: &mut AppState) -> Option<Page> {
@@ -91,54 +92,78 @@ pub fn render_sidebar(ui: &mut egui::Ui, state: &mut AppState) -> Option<Page> {
 
                         let active = state.page == page;
                         let icon = page_icon(page);
-                        let label_text = if collapsed {
-                            icon.to_string()
-                        } else {
-                            format!("{icon}  {}", page.title())
-                        };
                         let tooltip = if page.shortcut_hint().is_empty() {
                             page.title().to_string()
                         } else {
                             format!("{} ({})", page.title(), page.shortcut_hint())
                         };
 
-                        let btn_resp = ui
-                            .add_sized(
-                                [ui.available_width(), 30.0],
-                                egui::Button::new(
-                                    egui::RichText::new(label_text).size(12.5).color(if active {
-                                        theme::text_color()
-                                    } else {
-                                        theme::muted_fg()
-                                    }),
-                                )
-                                .fill(if active {
-                                    theme::accent_color().gamma_multiply(0.18)
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                })
-                                .rounding(egui::Rounding::same(theme::RADIUS_SM))
-                                .stroke(if active {
-                                    egui::Stroke::new(
-                                        1.0_f32,
-                                        theme::accent_color().gamma_multiply(0.40),
-                                    )
-                                } else {
-                                    egui::Stroke::NONE
-                                }),
-                            )
-                            .on_hover_text(tooltip);
+                        let row_w = ui.available_width();
+                        let row_h = 28.0;
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(row_w, row_h), egui::Sense::click());
+                        let hovered = resp.hovered();
+                        let resp = resp.on_hover_text(tooltip);
 
                         if active {
+                            ui.painter().rect_filled(
+                                rect,
+                                egui::Rounding::same(theme::RADIUS_SM),
+                                theme::accent_color().gamma_multiply(0.18),
+                            );
+                            ui.painter().rect_stroke(
+                                rect,
+                                egui::Rounding::same(theme::RADIUS_SM),
+                                egui::Stroke::new(
+                                    1.0_f32,
+                                    theme::accent_color().gamma_multiply(0.40),
+                                ),
+                            );
                             let indicator = egui::Rect::from_min_size(
-                                btn_resp.rect.min + egui::vec2(0.0, 5.0),
-                                egui::vec2(2.5, btn_resp.rect.height() - 10.0),
+                                rect.min + egui::vec2(0.0, 5.0),
+                                egui::vec2(2.5, rect.height() - 10.0),
                             );
                             ui.painter()
                                 .rect_filled(indicator, 1.5, theme::accent_color());
+                        } else if hovered {
+                            ui.painter().rect_filled(
+                                rect,
+                                egui::Rounding::same(theme::RADIUS_SM),
+                                theme::surface_hover_color(),
+                            );
                         }
 
-                        if btn_resp.clicked() {
+                        let fg = if active || hovered {
+                            theme::text_color()
+                        } else {
+                            theme::muted_fg()
+                        };
+
+                        if collapsed {
+                            let icon_rect =
+                                egui::Rect::from_center_size(rect.center(), egui::vec2(15.0, 15.0));
+                            icons::paint(ui.painter(), icon_rect, icon, fg);
+                        } else {
+                            let icon_rect = egui::Rect::from_center_size(
+                                egui::pos2(rect.left() + 16.0, rect.center().y),
+                                egui::vec2(14.0, 14.0),
+                            );
+                            icons::paint(
+                                ui.painter(),
+                                icon_rect,
+                                icon,
+                                if active { theme::accent_color() } else { fg },
+                            );
+                            ui.painter().text(
+                                egui::pos2(rect.left() + 31.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                page.title(),
+                                egui::FontId::proportional(12.5),
+                                fg,
+                            );
+                        }
+
+                        if resp.clicked() {
                             selected = Some(page);
                         }
                     }
@@ -203,19 +228,21 @@ fn status_dot_line(ui: &mut egui::Ui, color: egui::Color32, label: &str) {
     });
 }
 
-fn page_icon(page: Page) -> &'static str {
+fn page_icon(page: Page) -> Icon {
     match page {
-        Page::Dashboard => "◫",
-        Page::Containers => "▣",
-        Page::LocalImages => "▤",
-        Page::Volumes => "◉",
-        Page::Networks => "◈",
-        Page::Compose => "⬡",
-        Page::Registries => "⛨",
-        Page::CloudHub => "◎",
-        Page::ResourceMonitor => "∿",
-        Page::Diagnostics => "⚕",
-        Page::Settings => "⚙",
+        Page::Dashboard => Icon::Dashboard,
+        Page::Containers => Icon::Containers,
+        Page::LocalImages => Icon::Images,
+        Page::Volumes => Icon::Volumes,
+        Page::Networks => Icon::Networks,
+        Page::Compose => Icon::Compose,
+        Page::Registries => Icon::Registries,
+        Page::CloudHub => Icon::CloudHub,
+        Page::OxenAi => Icon::OxenAi,
+        Page::CommandCenter => Icon::CommandCenter,
+        Page::ResourceMonitor => Icon::Resources,
+        Page::Diagnostics => Icon::Diagnostics,
+        Page::Settings => Icon::Settings,
     }
 }
 

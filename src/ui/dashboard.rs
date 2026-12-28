@@ -18,17 +18,81 @@ use tokio::sync::mpsc::Sender;
 pub fn render_dashboard(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sender<Command>) {
     page_header_with_actions(
         ui,
-        "Dashboard",
-        "Real-time Docker Engine, daemon health, resources, and container activity",
+        "Overview",
+        "Real-time Docker Engine, daemon health, smart insights, and container activity",
         |ui| {
-            if ui.button("Diagnostics").clicked() {
-                state.set_page(Page::Diagnostics);
+            if ui.button("Command Palette (Ctrl+K)").clicked() {
+                state.command_palette_open = true;
+                state.command_palette_query.clear();
             }
-            if ui.button("Open Containers").clicked() {
+            if ui.button("Ask Oxen AI").clicked() {
+                state.set_page(Page::OxenAi);
+            }
+            if ui.button("+ Create Container").clicked() {
                 state.set_page(Page::Containers);
+                state.create_container_open = true;
             }
         },
     );
+
+    // Quick Actions & Real Data-Grounded Smart Insights
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button("Pull Image").clicked() {
+            state.set_page(Page::LocalImages);
+        }
+        if ui.small_button("Open Compose").clicked() {
+            state.set_page(Page::Compose);
+        }
+        if ui.small_button("Search Docker Hub").clicked() {
+            state.set_page(Page::CloudHub);
+        }
+        if ui.small_button("Resource Monitor").clicked() {
+            state.set_page(Page::ResourceMonitor);
+        }
+        if ui.small_button("Diagnostics").clicked() {
+            state.set_page(Page::Diagnostics);
+        }
+    });
+    ui.add_space(8.0);
+
+    // Smart Insights grounded strictly in live Docker state
+    let exited_count = state
+        .containers
+        .iter()
+        .filter(|c| c.state == Some(ContainerSummaryStateEnum::EXITED))
+        .count();
+    let untagged_count = state
+        .images
+        .iter()
+        .filter(|i| crate::docker::images::is_dangling(i))
+        .count();
+    if exited_count > 0 || untagged_count > 0 {
+        surface(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new("Insights")
+                        .small()
+                        .strong()
+                        .color(theme::accent_color()),
+                );
+                if exited_count > 0 {
+                    status_badge(
+                        ui,
+                        &format!("{exited_count} exited container(s)"),
+                        theme::warn_color(),
+                    );
+                }
+                if untagged_count > 0 {
+                    status_badge(
+                        ui,
+                        &format!("{untagged_count} untagged image(s)"),
+                        theme::info_color(),
+                    );
+                }
+            });
+        });
+        ui.add_space(8.0);
+    }
 
     // Actionable recovery banner when Docker Engine is offline / unavailable.
     if !state.engine_status.is_connected()

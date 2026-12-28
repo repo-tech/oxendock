@@ -16,9 +16,9 @@ fn settings_defaults() {
 #[test]
 fn page_order_and_titles() {
     let pages = Page::all();
-    assert_eq!(pages.len(), 11);
+    assert_eq!(pages.len(), 13);
     assert_eq!(pages[0], Page::Dashboard);
-    assert_eq!(pages[0].title(), "Dashboard");
+    assert_eq!(pages[0].title(), "Overview");
     assert_eq!(pages[1].title(), "Containers");
     assert_eq!(pages[2].title(), "Images");
     assert_eq!(pages[3].title(), "Volumes");
@@ -26,11 +26,13 @@ fn page_order_and_titles() {
     assert_eq!(pages[5].title(), "Compose");
     assert_eq!(pages[6].title(), "Registries");
     assert_eq!(pages[7].title(), "Cloud Hub");
-    assert_eq!(pages[8].title(), "Resources");
-    assert_eq!(pages[9].title(), "Diagnostics");
-    assert_eq!(pages[10].title(), "Settings");
+    assert_eq!(pages[8].title(), "Oxen AI");
+    assert_eq!(pages[9].title(), "Command Center");
+    assert_eq!(pages[10].title(), "Resource Monitor");
+    assert_eq!(pages[11].title(), "Diagnostics");
+    assert_eq!(pages[12].title(), "Settings");
     assert_eq!(Page::Dashboard.index(), 0);
-    assert_eq!(Page::Settings.index(), 10);
+    assert_eq!(Page::Settings.index(), 12);
 }
 
 #[test]

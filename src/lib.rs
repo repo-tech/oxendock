@@ -4,6 +4,7 @@
 //! desktop app for integration testing. The binary entry point lives in
 //! src/main.rs.
 
+pub mod ai;
 pub mod app;
 pub mod cloud;
 pub mod config;

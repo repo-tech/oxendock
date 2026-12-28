@@ -53,6 +53,23 @@ pub fn render_registries(ui: &mut egui::Ui, state: &mut AppState) {
             .num_columns(2)
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
+                ui.label(egui::RichText::new("Provider Preset").small());
+                egui::ComboBox::from_id_salt("registry-provider-preset")
+                    .selected_text("Select provider...")
+                    .show_ui(ui, |ui| {
+                        for (name, url) in [
+                            ("Docker Hub", "https://index.docker.io/v1/"),
+                            ("GitHub Container Registry (ghcr.io)", "ghcr.io"),
+                            ("Quay.io", "quay.io"),
+                            ("GitLab Registry", "registry.gitlab.com"),
+                        ] {
+                            if ui.selectable_label(false, name).clicked() {
+                                state.reg_new_label = name.into();
+                                state.reg_new_server = url.into();
+                            }
+                        }
+                    });
+                ui.end_row();
                 ui.label(egui::RichText::new("Label").small());
                 ui.add(
                     egui::TextEdit::singleline(&mut state.reg_new_label)

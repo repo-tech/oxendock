@@ -1,8 +1,4 @@
-//! Adaptive, overlap-free top navigation bar.
-//!
-//! Displays the active page title, independent Engine & Daemon health badges,
-//! compact host CPU/RAM/disk indicators (adapted to viewport width), sync
-//! state, notifications popover, manual refresh, and settings shortcut.
+//! Adaptive, overlap-free top navigation bar with Command Palette trigger.
 
 use crate::daemon::DaemonStatus;
 use crate::runtime::events::Command;
@@ -14,9 +10,8 @@ use tokio::sync::mpsc::Sender;
 
 pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sender<Command>) {
     let available_w = ui.available_width();
-    let show_host_metrics = available_w >= 860.0;
-    let show_daemon_badge = available_w >= 680.0;
-    let show_sync_label = available_w >= 760.0;
+    let show_host_metrics = available_w >= 960.0;
+    let show_daemon_badge = available_w >= 720.0;
 
     egui::Frame::none()
         .fill(theme::surface_color())
@@ -25,12 +20,11 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
         .show(ui, |ui| {
             ui.set_min_height(32.0);
             ui.horizontal_centered(|ui| {
-                // Left: breadcrumb / page context (no duplicate branding when sidebar is expanded).
                 if state.sidebar_collapsed {
                     ui.label(
                         egui::RichText::new("OXENDOCK")
                             .strong()
-                            .size(13.5)
+                            .size(13.0)
                             .color(theme::text_color()),
                     );
                     ui.label(egui::RichText::new("/").color(theme::muted_fg()));
@@ -42,7 +36,25 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                         .color(theme::text_color()),
                 );
 
-                // Right-to-left controls so nothing ever overlaps.
+                ui.add_space(10.0);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("Search / Command Palette   Ctrl+K")
+                                .size(11.5)
+                                .color(theme::muted_fg()),
+                        )
+                        .fill(theme::panel_color())
+                        .stroke(egui::Stroke::new(1.0_f32, theme::border_color()))
+                        .min_size(egui::vec2(220.0, 24.0)),
+                    )
+                    .on_hover_text("Open Command Palette (Ctrl+K)")
+                    .clicked()
+                {
+                    state.command_palette_open = true;
+                    state.command_palette_query.clear();
+                }
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
 
@@ -67,7 +79,7 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                                 theme::accent_color().gamma_multiply(0.45),
                             )),
                         )
-                        .on_hover_text("Synchronize engine, daemon, and host metrics")
+                        .on_hover_text("Synchronize engine, daemon, and host metrics (Ctrl+R)")
                         .clicked()
                     {
                         state.set_system_refreshing(true);
@@ -76,7 +88,6 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                         let _ = command_tx.try_send(Command::ConnectDocker);
                     }
 
-                    // Notifications toggle button
                     let bell_label = if state.unread_notifications > 0 {
                         format!("Alerts ({})", state.unread_notifications)
                     } else {
@@ -104,18 +115,10 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                         }
                     }
 
-                    // Sync status
                     if state.system_refreshing {
                         ui.spinner();
-                    } else if show_sync_label {
-                        ui.label(
-                            egui::RichText::new(&state.last_sync_label)
-                                .size(11.0)
-                                .color(theme::muted_fg()),
-                        );
                     }
 
-                    // Host CPU/RAM/Disk compact indicator (strictly host metrics)
                     if show_host_metrics && state.host_metrics.available {
                         ui.separator();
                         let cpu = state.host_metrics.cpu_usage_percent;
@@ -132,13 +135,9 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                             .size(11.0)
                             .monospace()
                             .color(theme::muted_fg()),
-                        )
-                        .on_hover_text(
-                            "Host machine resources (separate from Docker-managed storage)",
                         );
                     }
 
-                    // Independent Daemon status badge
                     if show_daemon_badge {
                         ui.separator();
                         let (d_color, d_label) = match &state.daemon_status {
@@ -150,7 +149,6 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                         status_badge(ui, d_label, d_color);
                     }
 
-                    // Independent Docker Engine status badge
                     let (e_color, e_label) = match &state.engine_status {
                         EngineStatus::Connected => (theme::ok_color(), "ENGINE UP"),
                         EngineStatus::Connecting => (theme::warn_color(), "ENGINE ..."),
@@ -166,7 +164,6 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
         });
 }
 
-/// Optional popover window showing recent notifications.
 pub fn render_notifications_window(ctx: &egui::Context, state: &mut AppState) {
     if !state.notifications_open {
         return;

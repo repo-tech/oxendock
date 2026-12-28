@@ -4,6 +4,7 @@
 //! metrics, diagnostics, and UI interaction state. The UI renders exclusively
 //! from this state; background tasks produce typed events that update it.
 
+use crate::ai::{AiMessage, AiProfile, AiProviderKind, load_ai_profiles};
 use crate::cloud::authentication::{RegistryProfile, load_profiles};
 use crate::cloud::search::RegistrySearchResult;
 use crate::constants;
@@ -29,6 +30,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub enum NavGroup {
     Workspace,
     Development,
+    Intelligence,
     System,
 }
 
@@ -37,6 +39,7 @@ impl NavGroup {
         match self {
             NavGroup::Workspace => "WORKSPACE",
             NavGroup::Development => "DEVELOPMENT",
+            NavGroup::Intelligence => "INTELLIGENCE",
             NavGroup::System => "SYSTEM",
         }
     }
@@ -54,6 +57,8 @@ pub enum Page {
     Compose,
     Registries,
     CloudHub,
+    OxenAi,
+    CommandCenter,
     ResourceMonitor,
     Diagnostics,
     Settings,
@@ -62,7 +67,7 @@ pub enum Page {
 impl Page {
     pub fn title(&self) -> &'static str {
         match self {
-            Page::Dashboard => "Dashboard",
+            Page::Dashboard => "Overview",
             Page::Containers => "Containers",
             Page::LocalImages => "Images",
             Page::Volumes => "Volumes",
@@ -70,7 +75,9 @@ impl Page {
             Page::Compose => "Compose",
             Page::Registries => "Registries",
             Page::CloudHub => "Cloud Hub",
-            Page::ResourceMonitor => "Resources",
+            Page::OxenAi => "Oxen AI",
+            Page::CommandCenter => "Command Center",
+            Page::ResourceMonitor => "Resource Monitor",
             Page::Diagnostics => "Diagnostics",
             Page::Settings => "Settings",
         }
@@ -84,6 +91,7 @@ impl Page {
             | Page::Volumes
             | Page::Networks => NavGroup::Workspace,
             Page::Compose | Page::Registries | Page::CloudHub => NavGroup::Development,
+            Page::OxenAi | Page::CommandCenter => NavGroup::Intelligence,
             Page::ResourceMonitor | Page::Diagnostics | Page::Settings => NavGroup::System,
         }
     }
@@ -98,14 +106,16 @@ impl Page {
             Page::Compose => "Ctrl+6",
             Page::Registries => "Ctrl+7",
             Page::CloudHub => "Ctrl+8",
-            Page::ResourceMonitor => "Ctrl+9",
+            Page::OxenAi => "Ctrl+9",
+            Page::CommandCenter => "Ctrl+K",
+            Page::ResourceMonitor => "",
             Page::Diagnostics => "",
             Page::Settings => "Ctrl+,",
         }
     }
 
     /// All pages in sidebar display order.
-    pub fn all() -> [Page; 11] {
+    pub fn all() -> [Page; 13] {
         [
             Page::Dashboard,
             Page::Containers,
@@ -115,6 +125,8 @@ impl Page {
             Page::Compose,
             Page::Registries,
             Page::CloudHub,
+            Page::OxenAi,
+            Page::CommandCenter,
             Page::ResourceMonitor,
             Page::Diagnostics,
             Page::Settings,
@@ -520,6 +532,14 @@ pub struct AppState {
     pub rename_dialog_target: Option<(String, String)>,
     pub create_container_open: bool,
     pub create_container_spec: CreateContainerSpec,
+    pub create_container_advanced: bool,
+    pub create_port_host: String,
+    pub create_port_container: String,
+    pub create_port_proto: String,
+    pub create_env_key: String,
+    pub create_env_val: String,
+    pub create_env_paste: String,
+    pub create_mount_dest: String,
     pub force_remove_container: bool,
 
     // Container logs (bounded live buffer)
@@ -585,8 +605,29 @@ pub struct AppState {
     pub compose_loading: bool,
     pub compose_file_path: String,
     pub compose_project_name: String,
+    pub compose_preview: String,
     pub compose_output: String,
     pub compose_active_project: Option<String>,
+
+    // Command Palette (Ctrl+K) & Global Search
+    pub command_palette_open: bool,
+    pub command_palette_query: String,
+    pub global_search: String,
+
+    // Oxen AI
+    pub ai_profiles: Vec<AiProfile>,
+    pub ai_messages: Vec<AiMessage>,
+    pub ai_prompt_input: String,
+    pub ai_loading: bool,
+    pub ai_include_docker_context: bool,
+    pub ai_last_prompt: Option<String>,
+    pub ai_ollama_models: Vec<String>,
+    pub ai_new_kind: AiProviderKind,
+    pub ai_new_label: String,
+    pub ai_new_endpoint: String,
+    pub ai_new_model: String,
+    pub ai_new_key: String,
+    pub ai_status_message: Option<String>,
 
     // Registries
     pub registry_profiles: Vec<RegistryProfile>,
@@ -616,6 +657,7 @@ impl AppState {
     pub fn new(settings: Settings) -> Self {
         let sidebar_collapsed = settings.sidebar_collapsed;
         let registry_profiles = load_profiles();
+        let ai_profiles = load_ai_profiles();
         Self {
             page: Page::default(),
             settings,
@@ -653,6 +695,14 @@ impl AppState {
                 auto_start: true,
                 ..Default::default()
             },
+            create_container_advanced: false,
+            create_port_host: "8080".into(),
+            create_port_container: "80".into(),
+            create_port_proto: "tcp".into(),
+            create_env_key: String::new(),
+            create_env_val: String::new(),
+            create_env_paste: String::new(),
+            create_mount_dest: "/app".into(),
             force_remove_container: false,
             container_logs: BoundedLogBuffer::new(constants::MAX_LOG_LINES),
             log_streaming: false,
@@ -714,8 +764,25 @@ impl AppState {
             compose_loading: false,
             compose_file_path: String::new(),
             compose_project_name: String::new(),
+            compose_preview: String::new(),
             compose_output: String::new(),
             compose_active_project: None,
+            command_palette_open: false,
+            command_palette_query: String::new(),
+            global_search: String::new(),
+            ai_profiles,
+            ai_messages: Vec::new(),
+            ai_prompt_input: String::new(),
+            ai_loading: false,
+            ai_include_docker_context: true,
+            ai_last_prompt: None,
+            ai_ollama_models: Vec::new(),
+            ai_new_kind: AiProviderKind::Ollama,
+            ai_new_label: String::new(),
+            ai_new_endpoint: AiProviderKind::Ollama.default_endpoint().into(),
+            ai_new_model: "llama3.2".into(),
+            ai_new_key: String::new(),
+            ai_status_message: None,
             registry_profiles,
             reg_new_label: String::new(),
             reg_new_server: "https://index.docker.io/v1/".into(),

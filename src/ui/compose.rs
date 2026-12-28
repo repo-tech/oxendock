@@ -54,19 +54,42 @@ pub fn render_compose(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
         ui.separator();
         ui.add_space(6.0);
         ui.label(
-            egui::RichText::new("Run from Compose YAML file")
-                .small()
-                .strong(),
+            egui::RichText::new(
+                "Launch or Validate Compose Stack (browse or drag & drop a .yml/.yaml file)",
+            )
+            .small()
+            .strong(),
         );
         ui.horizontal_wrapped(|ui| {
+            if ui.button("Browse YAML...").clicked() {
+                let _ = command_tx.try_send(Command::PickComposeFile);
+            }
+            if !state.settings.recent_compose_files.is_empty() {
+                egui::ComboBox::from_id_salt("compose-recent-files")
+                    .selected_text("Recent files")
+                    .show_ui(ui, |ui| {
+                        for recent in state.settings.recent_compose_files.clone() {
+                            if ui.selectable_label(false, &recent).clicked() {
+                                state.compose_file_path = recent.clone();
+                                state.compose_preview =
+                                    std::fs::read_to_string(&recent).unwrap_or_default();
+                            }
+                        }
+                    });
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut state.compose_file_path)
-                    .desired_width(360.0)
-                    .hint_text(r"Path to docker-compose.yml"),
+                    .desired_width(280.0)
+                    .hint_text("Select or drop docker-compose.yml"),
             );
+            if !state.compose_file_path.trim().is_empty() && ui.small_button("Reveal").clicked() {
+                let _ = crate::system::dialogs::reveal_in_file_manager(std::path::Path::new(
+                    state.compose_file_path.trim(),
+                ));
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut state.compose_project_name)
-                    .desired_width(140.0)
+                    .desired_width(130.0)
                     .hint_text("Project name (opt)"),
             );
             let file_ok = !state.compose_file_path.trim().is_empty() && state.compose_env.available;
@@ -80,15 +103,35 @@ pub fn render_compose(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
                     .add_enabled(file_ok, egui::Button::new(action.label()))
                     .clicked()
                 {
+                    let file_str = state.compose_file_path.trim().to_string();
+                    state.settings.push_recent_compose(&file_str);
                     let _ = command_tx.try_send(Command::RunComposeAction {
                         project: (!state.compose_project_name.trim().is_empty())
                             .then(|| state.compose_project_name.trim().to_string()),
-                        file: Some(state.compose_file_path.trim().to_string()),
+                        file: Some(file_str),
                         action,
                     });
                 }
             }
         });
+        if !state.compose_preview.is_empty() {
+            ui.add_space(6.0);
+            ui.collapsing("Configuration Preview", |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("compose-yaml-preview")
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        let preview_text: String =
+                            state.compose_preview.chars().take(4000).collect();
+                        ui.label(
+                            egui::RichText::new(preview_text)
+                                .monospace()
+                                .size(11.0)
+                                .color(theme::muted_fg()),
+                        );
+                    });
+            });
+        }
     });
 
     ui.add_space(8.0);

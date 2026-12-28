@@ -1,0 +1,295 @@
+//! Real HTTP/HTTPS clients for Ollama, OpenAI, OpenAI-compatible, Anthropic, and Google Gemini.
+
+use crate::ai::{AiProfile, AiProposedAction, AiProviderKind};
+use serde_json::json;
+use std::time::Duration;
+
+const SYSTEM_PROMPT: &str = "\
+You are Oxen AI, an infrastructure and Docker assistant built into OxenDock.\n\
+Only state facts observed in the provided Docker context or standard Docker/Compose knowledge.\n\
+Never invent container IDs, logs, or metrics.\n\
+If you propose a safe container or prune action, include ONE optional block at the end:\n\
+[OXENDOCK_ACTION]{\"title\":\"...\",\"impact\":\"...\",\"api_operation\":\"...\",\"kind\":\"start_container|stop_container|restart_container|prune_containers|prune_images\",\"target\":\"container_name_or_empty\"}[/OXENDOCK_ACTION]\n\
+All proposed actions require explicit user confirmation before execution.";
+
+#[derive(Debug, Clone)]
+pub struct AiReply {
+    pub text: String,
+    pub token_info: Option<String>,
+    pub proposed_action: Option<AiProposedAction>,
+}
+
+fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))
+}
+
+/// Probe local Ollama (`http://127.0.0.1:11434/api/tags`) and return discovered model names.
+pub async fn detect_ollama_models(endpoint: &str) -> Result<Vec<String>, String> {
+    let base = endpoint.trim().trim_end_matches('/');
+    let url = format!("{base}/api/tags");
+    let client = http_client(3)?;
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Ollama unreachable at {base}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Ollama returned HTTP {}", resp.status()));
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Ollama response: {e}"))?;
+    let models = body
+        .get("models")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("name").and_then(|n| n.as_str()).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(models)
+}
+
+/// Test connectivity and credentials for the given AI profile.
+pub async fn test_connection(profile: &AiProfile, api_key: Option<&str>) -> Result<String, String> {
+    let base = profile.endpoint.trim().trim_end_matches('/');
+    let client = http_client(10)?;
+    match profile.kind {
+        AiProviderKind::Ollama => {
+            let models = detect_ollama_models(base).await?;
+            Ok(format!(
+                "Connected to Ollama ({} model(s) installed).",
+                models.len()
+            ))
+        }
+        AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
+            let key = api_key.unwrap_or("");
+            let mut req = client.get(format!("{base}/models"));
+            if !key.is_empty() {
+                req = req.bearer_auth(key);
+            }
+            let resp = req.send().await.map_err(|e| e.to_string())?;
+            if resp.status().is_success() {
+                Ok("Connected to OpenAI-compatible API.".into())
+            } else {
+                Err(format!("API returned HTTP {}", resp.status()))
+            }
+        }
+        AiProviderKind::Anthropic => {
+            let key = api_key.ok_or("Anthropic API key is required.")?;
+            let resp = client
+                .post(format!("{base}/messages"))
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&json!({
+                    "model": profile.model,
+                    "max_tokens": 8,
+                    "messages": [{"role": "user", "content": "ping"}]
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if resp.status().is_success() {
+                Ok("Connected to Anthropic API.".into())
+            } else {
+                Err(format!("Anthropic API returned HTTP {}", resp.status()))
+            }
+        }
+        AiProviderKind::Gemini => {
+            let key = api_key.ok_or("Google Gemini API key is required.")?;
+            let url = format!("{base}/models?key={key}");
+            let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+            if resp.status().is_success() {
+                Ok("Connected to Google Gemini API.".into())
+            } else {
+                Err(format!("Gemini API returned HTTP {}", resp.status()))
+            }
+        }
+    }
+}
+
+/// Send a chat prompt with optional Docker context to the configured provider.
+pub async fn send_chat(
+    profile: &AiProfile,
+    api_key: Option<&str>,
+    prompt: &str,
+    docker_context: Option<&str>,
+) -> Result<AiReply, String> {
+    let base = profile.endpoint.trim().trim_end_matches('/');
+    let client = http_client(60)?;
+
+    let user_content = match docker_context {
+        Some(ctx) if !ctx.trim().is_empty() => {
+            format!("Live Docker Context:\n```text\n{ctx}\n```\n\nUser Question:\n{prompt}")
+        }
+        _ => prompt.to_string(),
+    };
+
+    let (raw_text, token_info) = match profile.kind {
+        AiProviderKind::Ollama => {
+            let resp = client
+                .post(format!("{base}/api/chat"))
+                .json(&json!({
+                    "model": profile.model,
+                    "stream": false,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": user_content}
+                    ]
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("Ollama request failed: {e}"))?;
+            let status = resp.status();
+            let val: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("Invalid Ollama JSON: {e}"))?;
+            if !status.is_success() {
+                return Err(format!("Ollama error ({status}): {val}"));
+            }
+            let text = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_string();
+            let eval_count = val.get("eval_count").and_then(|v| v.as_u64());
+            let tokens = eval_count.map(|n| format!("{n} output tokens"));
+            (text, tokens)
+        }
+        AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
+            let mut req = client
+                .post(format!("{base}/chat/completions"))
+                .json(&json!({
+                    "model": profile.model,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": user_content}
+                    ]
+                }));
+            if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+                req = req.bearer_auth(key);
+            }
+            let resp = req.send().await.map_err(|e| e.to_string())?;
+            let status = resp.status();
+            let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format!("API error ({status}): {val}"));
+            }
+            let text = val
+                .get("choices")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("message"))
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_string();
+            let total = val
+                .get("usage")
+                .and_then(|u| u.get("total_tokens"))
+                .and_then(|v| v.as_u64());
+            (text, total.map(|t| format!("{t} tokens")))
+        }
+        AiProviderKind::Anthropic => {
+            let key = api_key.ok_or("Anthropic API key is missing.")?;
+            let resp = client
+                .post(format!("{base}/messages"))
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&json!({
+                    "model": profile.model,
+                    "max_tokens": 1536,
+                    "system": SYSTEM_PROMPT,
+                    "messages": [{"role": "user", "content": user_content}]
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = resp.status();
+            let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format!("Anthropic error ({status}): {val}"));
+            }
+            let text = val
+                .get("content")
+                .and_then(|c| c.get(0))
+                .and_then(|b| b.get("text"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            let out_tok = val
+                .get("usage")
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64());
+            (text, out_tok.map(|t| format!("{t} output tokens")))
+        }
+        AiProviderKind::Gemini => {
+            let key = api_key.ok_or("Google Gemini API key is missing.")?;
+            let url = format!("{base}/models/{}:generateContent?key={key}", profile.model);
+            let resp = client
+                .post(&url)
+                .json(&json!({
+                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_content}]}]
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = resp.status();
+            let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format!("Gemini error ({status}): {val}"));
+            }
+            let text = val
+                .get("candidates")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("content"))
+                .and_then(|c| c.get("parts"))
+                .and_then(|p| p.get(0))
+                .and_then(|p| p.get("text"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            let total = val
+                .get("usageMetadata")
+                .and_then(|u| u.get("totalTokenCount"))
+                .and_then(|v| v.as_u64());
+            (text, total.map(|t| format!("{t} tokens")))
+        }
+    };
+
+    let (clean_text, proposed_action) = extract_proposed_action(&raw_text);
+    Ok(AiReply {
+        text: clean_text,
+        token_info,
+        proposed_action,
+    })
+}
+
+pub fn extract_proposed_action(raw: &str) -> (String, Option<AiProposedAction>) {
+    let start_tag = "[OXENDOCK_ACTION]";
+    let end_tag = "[/OXENDOCK_ACTION]";
+    if let Some(s_idx) = raw.find(start_tag)
+        && let Some(e_rel) = raw[s_idx + start_tag.len()..].find(end_tag)
+    {
+        let json_str = raw[s_idx + start_tag.len()..s_idx + start_tag.len() + e_rel].trim();
+        let parsed = serde_json::from_str::<AiProposedAction>(json_str).ok();
+        let mut cleaned = String::new();
+        cleaned.push_str(raw[..s_idx].trim_end());
+        let after = raw[s_idx + start_tag.len() + e_rel + end_tag.len()..].trim_start();
+        if !after.is_empty() {
+            if !cleaned.is_empty() {
+                cleaned.push('\n');
+            }
+            cleaned.push_str(after);
+        }
+        return (cleaned, parsed);
+    }
+    (raw.to_string(), None)
+}

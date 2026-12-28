@@ -37,6 +37,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     pub default_shell: String,
     pub auto_reconnect: bool,
+    pub recent_compose_files: Vec<String>,
+    pub active_ai_profile_id: String,
     pub version: String,
 }
 
@@ -49,6 +51,8 @@ impl Default for Settings {
             sidebar_collapsed: false,
             default_shell: String::new(),
             auto_reconnect: true,
+            recent_compose_files: Vec::new(),
+            active_ai_profile_id: String::new(),
             version: crate::constants::APP_VERSION.to_string(),
         }
     }
@@ -123,6 +127,18 @@ impl Settings {
     /// Clamp numeric settings to safe ranges.
     pub fn clamp(&mut self) {
         self.system_refresh_ms = self.system_refresh_ms.clamp(1_000, 60_000);
+        self.recent_compose_files.truncate(8);
+    }
+
+    pub fn push_recent_compose(&mut self, path: &str) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.recent_compose_files.retain(|p| p != trimmed);
+        self.recent_compose_files.insert(0, trimmed.to_string());
+        self.recent_compose_files.truncate(8);
+        let _ = self.save();
     }
 
     /// Persist settings to disk.

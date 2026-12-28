@@ -4,13 +4,16 @@
 //! never performs blocking I/O or Docker API calls directly.
 
 pub mod cloud_hub;
+pub mod command_palette;
 pub mod components;
 pub mod compose;
 pub mod containers;
 pub mod dashboard;
 pub mod diagnostics;
+pub mod icons;
 pub mod images;
 pub mod networks;
+pub mod oxen_ai;
 pub mod registries;
 pub mod resources;
 pub mod settings;

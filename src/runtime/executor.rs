@@ -112,6 +112,7 @@ impl Runtime {
     ) {
         self.inner.spawn(async move {
             let mut docker: Option<DockerService> = None;
+            let mut daemon_os_type = String::from("linux");
             let mut compose_env = compose::ComposeEnvironment::default();
             let mut log_abort: Option<AbortHandle> = None;
             let mut transfer_abort: Option<AbortHandle> = None;
@@ -279,10 +280,13 @@ impl Runtime {
                                 // Fetch metadata and storage asynchronously.
                                 let svc_meta = service.clone();
                                 let tx_meta = event_tx.clone();
-                                tokio::spawn(async move {
-                                    if let Ok(meta) = svc_meta.fetch_metadata().await {
-                                        emit(&tx_meta, Event::EngineMetadataUpdated(Box::new(meta)));
+                                if let Ok(meta) = svc_meta.fetch_metadata().await {
+                                    if !meta.os_type.is_empty() {
+                                        daemon_os_type = meta.os_type.clone();
                                     }
+                                    emit(&tx_meta, Event::EngineMetadataUpdated(Box::new(meta)));
+                                }
+                                tokio::spawn(async move {
                                     if let Ok(df) = svc_meta.fetch_storage_summary().await {
                                         emit(&tx_meta, Event::DockerStorageUpdated(df));
                                     }
@@ -393,9 +397,31 @@ impl Runtime {
                     Command::CreateContainer(spec) => {
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
+                            let os_type = daemon_os_type.clone();
                             tokio::spawn(async move {
-                                match containers::create(service.client(), &spec).await {
-                                    Ok(id) => {
+                                if let Err(e) = spec.validate_for_daemon(&os_type) {
+                                    emit_error(&tx, "Create container", &e);
+                                    return;
+                                }
+                                let (name, body) = spec.build_body_for_daemon(&os_type);
+                                let mut builder =
+                                    bollard::query_parameters::CreateContainerOptionsBuilder::default();
+                                if let Some(ref n) = name {
+                                    builder = builder.name(n);
+                                }
+                                match service
+                                    .client()
+                                    .create_container(Some(builder.build()), body)
+                                    .await
+                                {
+                                    Ok(resp) => {
+                                        if spec.auto_start
+                                            && let Err(e) =
+                                                containers::start(service.client(), &resp.id).await
+                                        {
+                                            emit_error(&tx, "Start created container", &e);
+                                        }
+                                        let id = resp.id;
                                         let short = &id[..id.len().min(12)];
                                         emit(
                                             &tx,
@@ -430,7 +456,7 @@ impl Runtime {
                                             emit(&tx, Event::ContainerList(list));
                                         }
                                     }
-                                    Err(e) => emit_error(&tx, "Create container", &e),
+                                    Err(e) => emit_error(&tx, "Create container", &e.to_string()),
                                 }
                             });
                         } else {
@@ -1471,6 +1497,86 @@ impl Runtime {
                             emit(&event_tx, Event::CloudSearchResults(Vec::new()));
                             emit_error(&event_tx, "Docker Hub search", "Docker is not connected");
                         }
+                    }
+                    // --- Native OS Pickers ---
+                    Command::PickComposeFile => {
+                        let tx = event_tx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            if let Some(path) = crate::system::dialogs::pick_compose_file() {
+                                emit(&tx, Event::ComposeFilePicked(path));
+                            }
+                        });
+                    }
+                    Command::PickEnvFile => {
+                        let tx = event_tx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            if let Some(path) = crate::system::dialogs::pick_env_file()
+                                && let Ok(content) = std::fs::read_to_string(&path)
+                            {
+                                let pairs = crate::system::dialogs::parse_dotenv(&content);
+                                emit(&tx, Event::EnvFileImported(pairs));
+                            }
+                        });
+                    }
+                    Command::PickMountFolder => {
+                        let tx = event_tx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            if let Some(path) = crate::system::dialogs::pick_folder() {
+                                emit(
+                                    &tx,
+                                    Event::MountFolderPicked(path.display().to_string()),
+                                );
+                            }
+                        });
+                    }
+                    // --- Oxen AI ---
+                    Command::DetectOllama(endpoint) => {
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            let res = crate::ai::providers::detect_ollama_models(&endpoint).await;
+                            emit(&tx, Event::OllamaModelsDetected(res));
+                        });
+                    }
+                    Command::TestAiConnection(profile) => {
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            let key = if profile.kind.requires_api_key() {
+                                profile.read_api_key().ok()
+                            } else {
+                                None
+                            };
+                            let res = crate::ai::providers::test_connection(&profile, key.as_deref())
+                                .await;
+                            emit(&tx, Event::AiConnectionResult(res));
+                        });
+                    }
+                    Command::SendAiPrompt {
+                        profile,
+                        prompt,
+                        docker_context,
+                    } => {
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            let key = if profile.kind.requires_api_key() {
+                                match profile.read_api_key() {
+                                    Ok(k) => Some(k),
+                                    Err(e) => {
+                                        emit(&tx, Event::AiChatResult(Err(e)));
+                                        return;
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+                            let res = crate::ai::providers::send_chat(
+                                &profile,
+                                key.as_deref(),
+                                &prompt,
+                                docker_context.as_deref(),
+                            )
+                            .await;
+                            emit(&tx, Event::AiChatResult(res));
+                        });
                     }
                 }
             }

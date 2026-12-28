@@ -297,3 +297,52 @@ fn app_state_tracks_reconnect_failures_and_bounded_notifications() {
     }
     assert!(state.notifications.len() <= oxendock::constants::MAX_NOTIFICATIONS);
 }
+
+#[test]
+fn windows_and_named_volume_mount_resolution() {
+    use oxendock::docker::containers::resolve_mount_spec;
+
+    assert_eq!(
+        resolve_mount_spec("pg_data:/var/lib/postgresql/data", "linux").unwrap(),
+        "pg_data:/var/lib/postgresql/data"
+    );
+    assert_eq!(
+        resolve_mount_spec(r"C:\Users\dev\app:/app:ro", "linux").unwrap(),
+        r"C:\Users\dev\app:/app:ro"
+    );
+    assert!(resolve_mount_spec("/app/src:/app", "windows").is_err());
+    assert!(resolve_mount_spec("missing_dest_only", "linux").is_err());
+}
+
+#[test]
+fn dotenv_parser_and_ai_redaction_and_action_extraction() {
+    use oxendock::ai::context::redact_sensitive_line;
+    use oxendock::ai::providers::extract_proposed_action;
+    use oxendock::system::dialogs::parse_dotenv;
+
+    let parsed = parse_dotenv("# comment\nexport PORT=8080\nDB_PASS=\"s3cr3t\"\n\nEMPTY=\n");
+    assert_eq!(
+        parsed,
+        vec![
+            ("PORT".into(), "8080".into()),
+            ("DB_PASS".into(), "s3cr3t".into()),
+            ("EMPTY".into(), "".into()),
+        ]
+    );
+
+    assert_eq!(
+        redact_sensitive_line("API_SECRET_KEY=supersecret"),
+        "API_SECRET_KEY=[REDACTED]"
+    );
+    assert_eq!(
+        redact_sensitive_line("NODE_ENV=production"),
+        "NODE_ENV=production"
+    );
+
+    let raw = "You can restart the container.\n[OXENDOCK_ACTION]{\"title\":\"Restart web\",\"impact\":\"Brief downtime\",\"api_operation\":\"POST /containers/web/restart\",\"kind\":\"restart_container\",\"target\":\"web\"}[/OXENDOCK_ACTION]";
+    let (cleaned, action) = extract_proposed_action(raw);
+    assert_eq!(cleaned, "You can restart the container.");
+    let act = action.expect("proposed action should parse");
+    assert_eq!(act.kind, "restart_container");
+    assert_eq!(act.target, "web");
+}

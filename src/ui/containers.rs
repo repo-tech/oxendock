@@ -1173,121 +1173,309 @@ fn render_create_container_modal(
     egui::Window::new("Create Container")
         .open(&mut open)
         .collapsible(false)
-        .resizable(false)
+        .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .default_width(460.0)
+        .default_width(580.0)
         .show(ctx, |ui| {
-            let mut ports_raw = state.create_container_spec.ports.join(", ");
-            let mut env_raw = state.create_container_spec.env.join(", ");
-            let mut mounts_raw = state.create_container_spec.mounts.join(", ");
-
-            egui::Grid::new("create-container-form")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
+            egui::ScrollArea::vertical()
+                .id_salt("create-container-scroll")
+                .max_height(520.0)
                 .show(ui, |ui| {
-                    ui.label("Image *");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.create_container_spec.image)
-                            .desired_width(280.0)
-                            .hint_text("e.g. nginx:alpine"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Name");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.create_container_spec.name)
-                            .desired_width(280.0)
-                            .hint_text("optional"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Command");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.create_container_spec.command)
-                            .desired_width(280.0)
-                            .hint_text("optional override"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Ports");
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut ports_raw)
-                                .desired_width(280.0)
-                                .hint_text("8080:80, 8443:443"),
-                        )
-                        .changed()
-                    {
-                        state.create_container_spec.ports = ports_raw
-                            .split(',')
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                    ui.end_row();
-
-                    ui.label("Environment");
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut env_raw)
-                                .desired_width(280.0)
-                                .hint_text("KEY=VALUE, FOO=BAR"),
-                        )
-                        .changed()
-                    {
-                        state.create_container_spec.env = env_raw
-                            .split(',')
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                    ui.end_row();
-
-                    ui.label("Mounts");
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut mounts_raw)
-                                .desired_width(280.0)
-                                .hint_text("vol_name:/data"),
-                        )
-                        .changed()
-                    {
-                        state.create_container_spec.mounts = mounts_raw
-                            .split(',')
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                    ui.end_row();
-
-                    ui.label("Restart Policy");
-                    egui::ComboBox::from_id_salt("create-restart-policy")
-                        .selected_text(if state.create_container_spec.restart_policy.is_empty() {
-                            "no"
-                        } else {
-                            &state.create_container_spec.restart_policy
-                        })
-                        .show_ui(ui, |ui| {
-                            for p in ["no", "always", "unless-stopped", "on-failure"] {
-                                ui.selectable_value(
-                                    &mut state.create_container_spec.restart_policy,
-                                    p.into(),
-                                    p,
+                    // 1. Image & Basic Info (selector + suggestions)
+                    ui.label(egui::RichText::new("1. Image & Identity").small().strong());
+                    egui::Grid::new("create-container-basic")
+                        .num_columns(2)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("Image *");
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(
+                                        &mut state.create_container_spec.image,
+                                    )
+                                    .desired_width(210.0)
+                                    .hint_text("select or enter image"),
                                 );
+                                egui::ComboBox::from_id_salt("create-local-image-picker")
+                                    .selected_text("Local / Suggested")
+                                    .show_ui(ui, |ui| {
+                                        for img in &state.images {
+                                            for t in &img.repo_tags {
+                                                if t != "<none>:<none>" {
+                                                    ui.selectable_value(
+                                                        &mut state.create_container_spec.image,
+                                                        t.clone(),
+                                                        t,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        ui.separator();
+                                        for suggested in [
+                                            "nginx:alpine",
+                                            "redis:7-alpine",
+                                            "postgres:16-alpine",
+                                            "alpine:latest",
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut state.create_container_spec.image,
+                                                suggested.into(),
+                                                format!("{suggested} (suggested)"),
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+
+                            ui.label("Container Name");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.create_container_spec.name)
+                                    .desired_width(280.0)
+                                    .hint_text("optional"),
+                            );
+                            ui.end_row();
+                        });
+
+                    ui.add_space(8.0);
+                    ui.separator();
+
+                    // 2. Port Mapping Builder
+                    ui.label(egui::RichText::new("2. Ports").small().strong());
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_port_host)
+                                .desired_width(70.0)
+                                .hint_text("Host"),
+                        );
+                        ui.label("->");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_port_container)
+                                .desired_width(70.0)
+                                .hint_text("Container"),
+                        );
+                        egui::ComboBox::from_id_salt("create-port-proto")
+                            .selected_text(&state.create_port_proto)
+                            .width(60.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut state.create_port_proto,
+                                    "tcp".into(),
+                                    "tcp",
+                                );
+                                ui.selectable_value(
+                                    &mut state.create_port_proto,
+                                    "udp".into(),
+                                    "udp",
+                                );
+                            });
+                        if ui.small_button("+ Add Port").clicked()
+                            && !state.create_port_host.trim().is_empty()
+                            && !state.create_port_container.trim().is_empty()
+                        {
+                            let mapping = format!(
+                                "{}:{}/{}",
+                                state.create_port_host.trim(),
+                                state.create_port_container.trim(),
+                                state.create_port_proto
+                            );
+                            state.create_container_spec.ports.push(mapping);
+                        }
+                    });
+                    let mut remove_port: Option<usize> = None;
+                    for (idx, p) in state.create_container_spec.ports.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(p).small().monospace());
+                            if ui.small_button("Remove").clicked() {
+                                remove_port = Some(idx);
                             }
                         });
-                    ui.end_row();
+                    }
+                    if let Some(i) = remove_port {
+                        state.create_container_spec.ports.remove(i);
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+
+                    // 3. Volumes & Bind Mounts (Folder Picker + Volume Selector)
+                    ui.label(
+                        egui::RichText::new("3. Storage & Bind Mounts")
+                            .small()
+                            .strong(),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("Container path:").small());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_mount_dest)
+                                .desired_width(120.0)
+                                .hint_text("/app"),
+                        );
+                        if ui.small_button("Browse Host Folder...").clicked() {
+                            let _ = command_tx.try_send(Command::PickMountFolder);
+                        }
+                        if !state.volumes.is_empty() {
+                            egui::ComboBox::from_id_salt("create-volume-picker")
+                                .selected_text("+ Attach Volume")
+                                .show_ui(ui, |ui| {
+                                    for v in &state.volumes {
+                                        if ui.selectable_label(false, &v.name).clicked() {
+                                            let dest = if state.create_mount_dest.trim().is_empty()
+                                            {
+                                                "/data"
+                                            } else {
+                                                state.create_mount_dest.trim()
+                                            };
+                                            state
+                                                .create_container_spec
+                                                .mounts
+                                                .push(format!("{}:{dest}", v.name));
+                                        }
+                                    }
+                                });
+                        }
+                    });
+                    let mut remove_mount: Option<usize> = None;
+                    for (idx, m) in state.create_container_spec.mounts.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(m).small().monospace());
+                            if ui.small_button("Remove").clicked() {
+                                remove_mount = Some(idx);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove_mount {
+                        state.create_container_spec.mounts.remove(i);
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+
+                    // 4. Environment Variables (+ Import .env + Duplicate check)
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("4. Environment").small().strong());
+                        if ui.small_button("Import .env...").clicked() {
+                            let _ = command_tx.try_send(Command::PickEnvFile);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_env_key)
+                                .desired_width(130.0)
+                                .hint_text("KEY"),
+                        );
+                        ui.label("=");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_env_val)
+                                .desired_width(160.0)
+                                .hint_text("VALUE"),
+                        );
+                        if ui.small_button("+ Add Env").clicked()
+                            && !state.create_env_key.trim().is_empty()
+                        {
+                            let key = state.create_env_key.trim().to_string();
+                            state.create_container_spec.env.retain(|e| {
+                                e.split_once('=').map(|(k, _)| k != key).unwrap_or(true)
+                            });
+                            state
+                                .create_container_spec
+                                .env
+                                .push(format!("{key}={}", state.create_env_val.trim()));
+                            state.create_env_key.clear();
+                            state.create_env_val.clear();
+                        }
+                    });
+                    let mut remove_env: Option<usize> = None;
+                    for (idx, e) in state.create_container_spec.env.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let (k, _) = e.split_once('=').unwrap_or((e, ""));
+                            let shown = crate::ai::context::redact_sensitive_line(e);
+                            ui.label(egui::RichText::new(shown).small().monospace());
+                            if ui.small_button("Remove").on_hover_text(k).clicked() {
+                                remove_env = Some(idx);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove_env {
+                        state.create_container_spec.env.remove(i);
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+
+                    // 5. Network & Progressive Advanced Options
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("5. Network & Policy").small().strong());
+                        egui::ComboBox::from_id_salt("create-network-picker")
+                            .selected_text(if state.create_container_spec.network.is_empty() {
+                                "Default (bridge)".into()
+                            } else {
+                                state.create_container_spec.network.clone()
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut state.create_container_spec.network,
+                                    String::new(),
+                                    "Default (bridge)",
+                                );
+                                for n in &state.networks {
+                                    if let Some(name) = &n.name {
+                                        ui.selectable_value(
+                                            &mut state.create_container_spec.network,
+                                            name.clone(),
+                                            name,
+                                        );
+                                    }
+                                }
+                            });
+
+                        egui::ComboBox::from_id_salt("create-restart-policy")
+                            .selected_text(
+                                if state.create_container_spec.restart_policy.is_empty() {
+                                    "Restart: no"
+                                } else {
+                                    &state.create_container_spec.restart_policy
+                                },
+                            )
+                            .show_ui(ui, |ui| {
+                                for p in ["no", "always", "unless-stopped", "on-failure"] {
+                                    ui.selectable_value(
+                                        &mut state.create_container_spec.restart_policy,
+                                        p.into(),
+                                        p,
+                                    );
+                                }
+                            });
+                    });
+
+                    ui.collapsing("Advanced (Command Override)", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_container_spec.command)
+                                .desired_width(420.0)
+                                .hint_text("optional command override"),
+                        );
+                    });
+
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut state.create_container_spec.auto_start,
+                        "Start container immediately after creation",
+                    );
                 });
 
-            ui.add_space(6.0);
-            ui.checkbox(
-                &mut state.create_container_spec.auto_start,
-                "Start container immediately after creation",
-            );
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Create").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Create Container")
+                                    .color(egui::Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(theme::accent_color()),
+                        )
+                        .clicked()
+                    {
                         let spec = state.create_container_spec.clone();
                         let _ = command_tx.try_send(Command::CreateContainer(spec));
                         state.create_container_open = false;
