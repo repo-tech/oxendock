@@ -117,6 +117,7 @@ impl Runtime {
             let mut log_abort: Option<AbortHandle> = None;
             let mut transfer_abort: Option<AbortHandle> = None;
             let mut events_abort: Option<AbortHandle> = None;
+            let mut ai_abort: Option<AbortHandle> = None;
             let mut active_exec: Option<ActiveExec> = None;
             let monitor = Arc::new(Mutex::new(SystemMonitor::new()));
 
@@ -130,6 +131,9 @@ impl Runtime {
                             h.abort();
                         }
                         if let Some(h) = events_abort.take() {
+                            h.abort();
+                        }
+                        if let Some(h) = ai_abort.take() {
                             h.abort();
                         }
                         if let Some(ex) = active_exec.take() {
@@ -1550,13 +1554,25 @@ impl Runtime {
                             emit(&tx, Event::AiConnectionResult(res));
                         });
                     }
+                    Command::CancelAiPrompt => {
+                        if let Some(h) = ai_abort.take() {
+                            h.abort();
+                            emit(
+                                &event_tx,
+                                Event::AiChatResult(Err("Cancelled by user.".into())),
+                            );
+                        }
+                    }
                     Command::SendAiPrompt {
                         profile,
                         prompt,
                         docker_context,
                     } => {
+                        if let Some(h) = ai_abort.take() {
+                            h.abort();
+                        }
                         let tx = event_tx.clone();
-                        tokio::spawn(async move {
+                        let handle = tokio::spawn(async move {
                             let key = if profile.kind.requires_api_key() {
                                 match profile.read_api_key() {
                                     Ok(k) => Some(k),
@@ -1568,15 +1584,20 @@ impl Runtime {
                             } else {
                                 None
                             };
-                            let res = crate::ai::providers::send_chat(
+                            let chunk_tx = tx.clone();
+                            let res = crate::ai::providers::send_chat_streaming(
                                 &profile,
                                 key.as_deref(),
                                 &prompt,
                                 docker_context.as_deref(),
+                                |chunk| {
+                                    emit(&chunk_tx, Event::AiChatChunk(chunk));
+                                },
                             )
                             .await;
                             emit(&tx, Event::AiChatResult(res));
                         });
+                        ai_abort = Some(handle.abort_handle());
                     }
                 }
             }

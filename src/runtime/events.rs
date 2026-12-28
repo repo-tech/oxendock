@@ -132,6 +132,7 @@ pub enum Command {
         prompt: String,
         docker_context: Option<String>,
     },
+    CancelAiPrompt,
 }
 
 /// Events produced by the background runtime and consumed by the UI.
@@ -224,6 +225,7 @@ pub enum Event {
     // Oxen AI
     OllamaModelsDetected(Result<Vec<String>, String>),
     AiConnectionResult(Result<String, String>),
+    AiChatChunk(String),
     AiChatResult(Result<AiReply, String>),
 }
 

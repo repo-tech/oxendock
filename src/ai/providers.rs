@@ -113,6 +113,208 @@ pub async fn test_connection(profile: &AiProfile, api_key: Option<&str>) -> Resu
     }
 }
 
+/// Send a streaming chat prompt with optional Docker context to the configured provider.
+/// Emits incremental text chunks via `on_chunk` and returns the final cleaned `AiReply`.
+pub async fn send_chat_streaming<F>(
+    profile: &AiProfile,
+    api_key: Option<&str>,
+    prompt: &str,
+    docker_context: Option<&str>,
+    mut on_chunk: F,
+) -> Result<AiReply, String>
+where
+    F: FnMut(String) + Send,
+{
+    use futures_util::StreamExt;
+
+    let base = profile.endpoint.trim().trim_end_matches('/');
+    let client = http_client(120)?;
+
+    let user_content = match docker_context {
+        Some(ctx) if !ctx.trim().is_empty() => {
+            format!("Live Docker Context:\n```text\n{ctx}\n```\n\nUser Question:\n{prompt}")
+        }
+        _ => prompt.to_string(),
+    };
+
+    let mut full_text = String::new();
+    let mut token_info: Option<String> = None;
+
+    match profile.kind {
+        AiProviderKind::Ollama => {
+            let resp = client
+                .post(format!("{base}/api/chat"))
+                .json(&json!({
+                    "model": profile.model,
+                    "stream": true,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": user_content}
+                    ]
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("Ollama request failed: {e}"))?;
+            let status = resp.status();
+            if !status.is_success() {
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!("Ollama error ({status}): {body}"));
+            }
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            while let Some(item) = stream.next().await {
+                let chunk = item.map_err(|e| format!("Ollama stream error: {e}"))?;
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = buf.find('\n') {
+                    let line = buf[..pos].trim().to_string();
+                    buf.drain(..=pos);
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                        if let Some(delta) = val
+                            .get("message")
+                            .and_then(|m| m.get("content"))
+                            .and_then(|c| c.as_str())
+                            && !delta.is_empty()
+                        {
+                            full_text.push_str(delta);
+                            on_chunk(delta.to_string());
+                        }
+                        if let Some(n) = val.get("eval_count").and_then(|v| v.as_u64()) {
+                            token_info = Some(format!("{n} output tokens"));
+                        }
+                    }
+                }
+            }
+        }
+        AiProviderKind::OpenAi | AiProviderKind::OpenAiCompatible => {
+            let mut req = client
+                .post(format!("{base}/chat/completions"))
+                .json(&json!({
+                    "model": profile.model,
+                    "stream": true,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": user_content}
+                    ]
+                }));
+            if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+                req = req.bearer_auth(key);
+            }
+            let resp = req.send().await.map_err(|e| e.to_string())?;
+            let status = resp.status();
+            if !status.is_success() {
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!("API error ({status}): {body}"));
+            }
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            while let Some(item) = stream.next().await {
+                let chunk = item.map_err(|e| format!("Stream error: {e}"))?;
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = buf.find('\n') {
+                    let line = buf[..pos].trim().to_string();
+                    buf.drain(..=pos);
+                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                        continue;
+                    };
+                    if data == "[DONE]" {
+                        break;
+                    }
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(delta) = val
+                            .get("choices")
+                            .and_then(|c| c.get(0))
+                            .and_then(|c| c.get("delta"))
+                            .and_then(|d| d.get("content"))
+                            .and_then(|c| c.as_str())
+                            && !delta.is_empty()
+                        {
+                            full_text.push_str(delta);
+                            on_chunk(delta.to_string());
+                        }
+                        if let Some(total) = val
+                            .get("usage")
+                            .and_then(|u| u.get("total_tokens"))
+                            .and_then(|v| v.as_u64())
+                        {
+                            token_info = Some(format!("{total} tokens"));
+                        }
+                    }
+                }
+            }
+        }
+        AiProviderKind::Anthropic => {
+            let key = api_key.ok_or("Anthropic API key is missing.")?;
+            let resp = client
+                .post(format!("{base}/messages"))
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&json!({
+                    "model": profile.model,
+                    "max_tokens": 1536,
+                    "stream": true,
+                    "system": SYSTEM_PROMPT,
+                    "messages": [{"role": "user", "content": user_content}]
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = resp.status();
+            if !status.is_success() {
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!("Anthropic error ({status}): {body}"));
+            }
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            while let Some(item) = stream.next().await {
+                let chunk = item.map_err(|e| format!("Anthropic stream error: {e}"))?;
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = buf.find('\n') {
+                    let line = buf[..pos].trim().to_string();
+                    buf.drain(..=pos);
+                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                        continue;
+                    };
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(delta) = val
+                            .get("delta")
+                            .and_then(|d| d.get("text"))
+                            .and_then(|t| t.as_str())
+                            && !delta.is_empty()
+                        {
+                            full_text.push_str(delta);
+                            on_chunk(delta.to_string());
+                        }
+                        if let Some(n) = val
+                            .get("usage")
+                            .and_then(|u| u.get("output_tokens"))
+                            .and_then(|v| v.as_u64())
+                        {
+                            token_info = Some(format!("{n} output tokens"));
+                        }
+                    }
+                }
+            }
+        }
+        AiProviderKind::Gemini => {
+            let reply = send_chat(profile, api_key, prompt, docker_context).await?;
+            if !reply.text.is_empty() {
+                on_chunk(reply.text.clone());
+            }
+            return Ok(reply);
+        }
+    }
+
+    let (clean_text, proposed_action) = extract_proposed_action(&full_text);
+    Ok(AiReply {
+        text: clean_text,
+        token_info,
+        proposed_action,
+    })
+}
+
 /// Send a chat prompt with optional Docker context to the configured provider.
 pub async fn send_chat(
     profile: &AiProfile,

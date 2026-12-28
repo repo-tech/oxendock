@@ -210,6 +210,19 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
                         execute_proposed_ai_action(state, idx, &act, command_tx);
                     }
                 }
+                if !state.ai_streaming_buffer.is_empty() {
+                    ui.label(
+                        egui::RichText::new("Oxen AI (streaming...)")
+                            .small()
+                            .strong()
+                            .color(theme::accent_color()),
+                    );
+                    ui.label(
+                        egui::RichText::new(&state.ai_streaming_buffer)
+                            .small()
+                            .color(theme::text_color()),
+                    );
+                }
             });
     });
 
@@ -225,12 +238,10 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
         );
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if state.ai_loading {
-            ui.spinner();
-            ui.label(
-                egui::RichText::new("Thinking...")
-                    .small()
-                    .color(theme::muted_fg()),
-            );
+            status_badge(ui, "STREAMING", theme::accent_color());
+            if ui.button("Cancel").clicked() {
+                let _ = command_tx.try_send(Command::CancelAiPrompt);
+            }
         } else {
             if (ui.button("Send").clicked() || enter) && !state.ai_prompt_input.trim().is_empty() {
                 let prompt = std::mem::take(&mut state.ai_prompt_input);
@@ -270,6 +281,7 @@ fn dispatch_ai_prompt(
         action_executed: false,
     });
     state.ai_loading = true;
+    state.ai_streaming_buffer.clear();
     let docker_context = if state.ai_include_docker_context {
         Some(build_docker_context_summary(state))
     } else {

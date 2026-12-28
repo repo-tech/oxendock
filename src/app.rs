@@ -169,6 +169,7 @@ impl eframe::App for OxenDockApp {
         if !minimized {
             let repaint_interval = if self.state.log_streaming
                 || self.state.terminal.active
+                || self.state.ai_loading
                 || self.state.image_transfer.as_ref().is_some_and(|t| t.active)
             {
                 Duration::from_millis(120)
@@ -574,8 +575,12 @@ impl OxenDockApp {
                         self.state.ai_status_message = Some(format!("Connection failed: {e}"));
                     }
                 },
+                Event::AiChatChunk(chunk) => {
+                    self.state.ai_streaming_buffer.push_str(&chunk);
+                }
                 Event::AiChatResult(res) => {
                     self.state.ai_loading = false;
+                    self.state.ai_streaming_buffer.clear();
                     match res {
                         Ok(reply) => {
                             self.state.ai_messages.push(crate::ai::AiMessage {

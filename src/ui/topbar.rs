@@ -116,7 +116,7 @@ pub fn render_topbar(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                     }
 
                     if state.system_refreshing {
-                        ui.spinner();
+                        status_badge(ui, "SYNCING", theme::info_color());
                     }
 
                     if show_host_metrics && state.host_metrics.available {

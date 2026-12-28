@@ -163,11 +163,11 @@ pub fn kv_row(ui: &mut egui::Ui, key: &str, value: &str) {
     ui.end_row();
 }
 
-/// Loading indicator panel.
+/// Loading indicator panel (avoids 60 FPS repaint spin under software rendering).
 pub fn loading_state(ui: &mut egui::Ui, label: &str) {
     surface(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spinner();
+            status_badge(ui, "LOADING", theme::info_color());
             ui.label(egui::RichText::new(label).small().color(theme::muted_fg()));
         });
     });
@@ -366,7 +366,7 @@ pub fn progress_panel(ui: &mut egui::Ui, transfer: &ImageTransferState, on_cance
     surface(ui, |ui| {
         ui.horizontal(|ui| {
             if transfer.active {
-                ui.spinner();
+                status_badge(ui, "ACTIVE", theme::info_color());
             }
             ui.label(
                 egui::RichText::new(format!("{} {}", transfer.operation, transfer.reference))
