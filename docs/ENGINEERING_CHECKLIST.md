@@ -6,20 +6,23 @@ substitute for validating the current working tree.
 
 ## Verified
 
-- [x] GitHub Actions run `52241011803` passed on its tested commit (`d7be695`):
+- [x] GitHub Actions run `52248023849` passed on its tested commit (`65a1c6c`):
       Windows and Linux builds, formatting, Cargo check, tests, strict Clippy,
       release compilation, and Windows MSI generation.
-- [x] Windows `cargo test --workspace --all-targets`: 37 tests passed on the
-      current working tree.
-- [x] Windows `cargo fmt --all -- --check` and strict workspace Clippy passed.
+- [x] Windows and Linux `cargo test --workspace --all-targets`: 40 tests passed
+      on the current working tree for both platforms.
+- [x] Windows formatting and strict Clippy, plus strict Linux Clippy, passed.
 - [x] Windows Credential Manager and Linux Secret Service credential lifecycle
       tests passed; the macOS Keychain implementation still needs runtime testing.
 - [x] Gemini API keys are sent in the request header rather than the URL; a
       request-construction regression test covers this.
 - [x] AI prompt/action queue failures are surfaced, unsent prompts remain in the
       input, and proposed actions are labeled as submitted rather than executed.
-- [x] Latest Windows release binary built successfully: 8,521,728 bytes; startup
-      to window measured 1.27 seconds in one launch.
+- [x] AI tasks are reaped after completion; cancellation reports success only if
+      abort wins over normal completion, with race and cleanup regression tests.
+- [x] Latest Windows release binary built successfully: 8,526,336 bytes. The
+      recorded startup/resource sample predates the latest task-lifecycle change.
+- [x] Current Linux workspace tests and strict Clippy passed under WSL.
 - [x] Settled-idle sampling measured 0.56% CPU in six 5-second intervals after a
       30-second warm-up, with 87.0 MiB working set and 37.3 MiB private bytes at
       the end of that sample. A separate sample measured 18.71% CPU, so this is
@@ -27,10 +30,8 @@ substitute for validating the current working tree.
 
 ## In Progress / Not Yet Verified
 
-- [ ] Repeat performance measurements until idle CPU and memory results are
-      stable; no comparable prior-source baseline exists.
-- [ ] Run the complete current workspace suite on Linux after the AI UI changes;
-      the prior Linux run passed before those three new tests were added.
+- [ ] Repeat performance measurements against the latest binary until idle CPU and
+      memory results are stable; no comparable prior-source baseline exists.
 - [ ] Run macOS credential lifecycle tests against Keychain.
 - [ ] Compare startup, idle CPU, working set, and private bytes against a
       reproducible prior-source baseline. Existing README figures are not comparable.
@@ -50,8 +51,9 @@ substitute for validating the current working tree.
 
 ## Environment / Release Notes
 
-- This feature branch is based on `main` at `65a1c6c`; the linked Actions run
-  tested `d7be695`, not the current changes.
+- This feature branch is based on `main` at `65a1c6c`; CI run `52248023849`
+  tested that base, not the current changes. The workflow runs on `main` pushes
+  and PRs targeting `main`, not on this feature-branch push.
 - No release has been published.
 - macOS runtime validation and elevated Windows MSI lifecycle validation are not
   available in this environment.
