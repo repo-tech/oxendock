@@ -1,0 +1,299 @@
+//! Unit tests covering Docker models, parsing, validation, filtering, sorting,
+//! bounded buffers, progress processing, ANSI stripping, and error classification.
+
+use bollard::models::{
+    ContainerCpuStats, ContainerCpuUsage, ContainerMemoryStats, ContainerStatsResponse,
+    ContainerSummary, ContainerSummaryStateEnum, ImageSummary,
+};
+use oxendock::cloud::RegistryProfile;
+use oxendock::docker::compose::discover_projects_from_containers;
+use oxendock::docker::connection::{ConnectionConfig, StructuredError, Transport};
+use oxendock::docker::containers::{
+    ContainerSortKey, ContainerStateFilter, ContainerStatsSnapshot, CreateContainerSpec,
+    filter_and_sort_containers, split_command_args,
+};
+use oxendock::docker::exec::strip_ansi_codes;
+use oxendock::docker::images::{
+    ImageLayerProgress, ImageTransferState, is_dangling, short_image_id, split_repo_tag,
+};
+use oxendock::docker::logs::{BoundedLogBuffer, LogEntry, LogStream, split_rfc3339_prefix};
+use oxendock::docker::networks::CreateNetworkSpec;
+use oxendock::state::{AppState, EngineStatus, Settings};
+use std::collections::HashMap;
+
+#[test]
+fn endpoint_parsing_handles_named_pipe_unix_and_tcp() {
+    let pipe = ConnectionConfig::parse_endpoint(r"\\.\pipe\docker_engine").unwrap();
+    assert!(matches!(pipe.transport, Transport::NamedPipe(_)));
+
+    let unix = ConnectionConfig::parse_endpoint("unix:///var/run/docker.sock").unwrap();
+    assert!(matches!(unix.transport, Transport::UnixSocket(_)));
+
+    let tcp = ConnectionConfig::parse_endpoint("tcp://127.0.0.1:2375").unwrap();
+    assert!(matches!(
+        tcp.transport,
+        Transport::Tcp { ref host, port: 2375 } if host == "127.0.0.1"
+    ));
+
+    assert!(ConnectionConfig::parse_endpoint("").is_err());
+    assert!(ConnectionConfig::parse_endpoint("ftp://invalid").is_err());
+    assert!(ConnectionConfig::parse_endpoint("tcp://127.0.0.1:notaport").is_err());
+}
+
+#[test]
+fn structured_error_classification_provides_actionable_guidance() {
+    let pipe = StructuredError::classify("Connect", "failed to open named pipe");
+    assert_eq!(pipe.title, "Docker Engine unavailable");
+    assert!(pipe.retryable);
+    assert!(!pipe.suggested_action.is_empty());
+
+    let auth = StructuredError::classify("Pull", "pull access denied: unauthorized");
+    assert_eq!(auth.title, "Registry authentication failed");
+    assert!(!auth.retryable);
+
+    let perm = StructuredError::classify("Connect", "Access is denied.");
+    assert_eq!(perm.title, "Permission denied");
+    assert!(!perm.retryable);
+}
+
+#[test]
+fn container_create_spec_validation_and_command_splitting() {
+    let mut spec = CreateContainerSpec::default();
+    assert!(spec.validate().is_err());
+
+    spec.image = "nginx:alpine".into();
+    spec.ports = vec!["8080:80".into()];
+    spec.env = vec!["APP_ENV=prod".into()];
+    spec.command = r#"sh -c "echo hello world""#.into();
+    assert!(spec.validate().is_ok());
+
+    let args = split_command_args(&spec.command);
+    assert_eq!(args, vec!["sh", "-c", "echo hello world"]);
+
+    spec.ports = vec!["badport".into()];
+    assert!(spec.validate().is_err());
+
+    spec.ports = vec!["8080:80".into()];
+    spec.env = vec!["MISSING_EQUALS".into()];
+    assert!(spec.validate().is_err());
+}
+
+#[test]
+fn container_filtering_and_sorting() {
+    let c1 = ContainerSummary {
+        id: Some("111111111111".into()),
+        names: Some(vec!["/zebra".into()]),
+        image: Some("nginx:alpine".into()),
+        state: Some(ContainerSummaryStateEnum::RUNNING),
+        created: Some(200),
+        ..Default::default()
+    };
+    let c2 = ContainerSummary {
+        id: Some("222222222222".into()),
+        names: Some(vec!["/alpha".into()]),
+        image: Some("redis:7".into()),
+        state: Some(ContainerSummaryStateEnum::EXITED),
+        created: Some(100),
+        ..Default::default()
+    };
+    let list = vec![c1, c2];
+
+    let all_sorted = filter_and_sort_containers(
+        &list,
+        "",
+        ContainerStateFilter::All,
+        ContainerSortKey::Name,
+        true,
+    );
+    assert_eq!(all_sorted.len(), 2);
+    assert_eq!(all_sorted[0].id.as_deref(), Some("222222222222"));
+
+    let running = filter_and_sort_containers(
+        &list,
+        "",
+        ContainerStateFilter::Running,
+        ContainerSortKey::Name,
+        true,
+    );
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id.as_deref(), Some("111111111111"));
+
+    let search = filter_and_sort_containers(
+        &list,
+        "redis",
+        ContainerStateFilter::All,
+        ContainerSortKey::Created,
+        false,
+    );
+    assert_eq!(search.len(), 1);
+    assert_eq!(search[0].id.as_deref(), Some("222222222222"));
+}
+
+#[test]
+fn image_helpers_handle_ports_and_untagged_images() {
+    assert_eq!(split_repo_tag("nginx:1.25"), ("nginx", "1.25"));
+    assert_eq!(
+        split_repo_tag("localhost:5000/myorg/app:v2"),
+        ("localhost:5000/myorg/app", "v2")
+    );
+    assert_eq!(
+        split_repo_tag("localhost:5000/myorg/app"),
+        ("localhost:5000/myorg/app", "latest")
+    );
+    assert_eq!(short_image_id("sha256:abcdef0123456789"), "abcdef012345");
+
+    let dangling = ImageSummary {
+        id: "sha256:1234".into(),
+        repo_tags: vec!["<none>:<none>".into()],
+        ..Default::default()
+    };
+    assert!(is_dangling(&dangling));
+}
+
+#[test]
+fn image_transfer_never_fabricates_progress() {
+    let mut state = ImageTransferState::new("alpine:latest".into(), "Pull");
+    assert_eq!(state.aggregate_real_bytes(), None);
+
+    state.update_layer(ImageLayerProgress {
+        id: "layer1".into(),
+        status: "Pulling fs layer".into(),
+        current: None,
+        total: None,
+    });
+    assert_eq!(state.aggregate_real_bytes(), None);
+
+    state.update_layer(ImageLayerProgress {
+        id: "layer1".into(),
+        status: "Downloading".into(),
+        current: Some(50),
+        total: Some(200),
+    });
+    assert_eq!(state.aggregate_real_bytes(), Some((50, 200)));
+}
+
+#[test]
+fn bounded_log_buffer_and_timestamp_splitting() {
+    let (ts, msg) = split_rfc3339_prefix("2026-12-28T04:10:00.123456789Z hello world");
+    assert_eq!(ts.as_deref(), Some("2026-12-28T04:10:00.123456789Z"));
+    assert_eq!(msg, "hello world");
+
+    let (ts2, msg2) = split_rfc3339_prefix("plain message");
+    assert!(ts2.is_none());
+    assert_eq!(msg2, "plain message");
+
+    let mut buf = BoundedLogBuffer::new(2);
+    for i in 0..5 {
+        buf.push(LogEntry {
+            stream: LogStream::StdOut,
+            timestamp: None,
+            message: format!("line-{i}"),
+        });
+    }
+    assert_eq!(buf.len(), 2);
+    let collected: Vec<_> = buf.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(collected, vec!["line-3", "line-4"]);
+}
+
+#[test]
+fn ansi_escape_sequences_are_stripped() {
+    let raw = "\x1b[32mroot@container\x1b[0m:~# echo hi\r\n";
+    assert_eq!(strip_ansi_codes(raw), "root@container:~# echo hi\n");
+}
+
+#[test]
+fn docker_stats_cpu_and_memory_calculation() {
+    let resp = ContainerStatsResponse {
+        cpu_stats: Some(ContainerCpuStats {
+            cpu_usage: Some(ContainerCpuUsage {
+                total_usage: Some(200_000_000),
+                ..Default::default()
+            }),
+            system_cpu_usage: Some(2_000_000_000),
+            online_cpus: Some(4),
+            ..Default::default()
+        }),
+        precpu_stats: Some(ContainerCpuStats {
+            cpu_usage: Some(ContainerCpuUsage {
+                total_usage: Some(100_000_000),
+                ..Default::default()
+            }),
+            system_cpu_usage: Some(1_000_000_000),
+            online_cpus: Some(4),
+            ..Default::default()
+        }),
+        memory_stats: Some(ContainerMemoryStats {
+            usage: Some(100 * 1024 * 1024),
+            limit: Some(500 * 1024 * 1024),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let snap = ContainerStatsSnapshot::from_response("abc".into(), &resp);
+    let cpu = snap.cpu_percent.unwrap();
+    assert!((cpu - 40.0).abs() < 0.01);
+    let mem = snap.memory_percent().unwrap();
+    assert!((mem - 20.0).abs() < 0.01);
+}
+
+#[test]
+fn compose_discovery_from_container_labels() {
+    let mut labels = HashMap::new();
+    labels.insert("com.docker.compose.project".into(), "demo".into());
+    labels.insert("com.docker.compose.service".into(), "web".into());
+    let c = ContainerSummary {
+        id: Some("cid1".into()),
+        names: Some(vec!["/demo-web-1".into()]),
+        image: Some("nginx:alpine".into()),
+        state: Some(ContainerSummaryStateEnum::RUNNING),
+        status: Some("Up 2 minutes".into()),
+        labels: Some(labels),
+        ..Default::default()
+    };
+    let projects = discover_projects_from_containers(&[c]);
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].name, "demo");
+    assert_eq!(projects[0].services.len(), 1);
+    assert_eq!(projects[0].services[0].name, "web");
+}
+
+#[test]
+fn network_spec_and_registry_profile_helpers() {
+    let mut net = CreateNetworkSpec::default();
+    assert!(net.validate().is_err());
+    net.name = "app-net".into();
+    net.subnet = "172.30.0.0/16".into();
+    net.gateway = "172.30.0.1".into();
+    assert!(net.validate().is_ok());
+    let req = net.build_request();
+    assert!(req.ipam.is_some());
+
+    let profile = RegistryProfile {
+        id: "1".into(),
+        label: "Hub".into(),
+        server_address: "docker.io".into(),
+        username: "dev".into(),
+        has_saved_credential: false,
+    };
+    assert!(profile.is_docker_hub());
+    assert_eq!(profile.canonical_server(), "https://index.docker.io/v1/");
+}
+
+#[test]
+fn app_state_tracks_reconnect_failures_and_bounded_notifications() {
+    let mut state = AppState::new(Settings::default());
+    state.set_engine_status(EngineStatus::Disconnected("down".into()));
+    state.set_engine_status(EngineStatus::Disconnected("still down".into()));
+    assert_eq!(state.reconnect_failures, 2);
+    state.set_engine_status(EngineStatus::Connected);
+    assert_eq!(state.reconnect_failures, 0);
+
+    for i in 0..40 {
+        state.push_notification(
+            oxendock::state::app_state::NotificationLevel::Info,
+            "t",
+            format!("m-{i}"),
+        );
+    }
+    assert!(state.notifications.len() <= oxendock::constants::MAX_NOTIFICATIONS);
+}

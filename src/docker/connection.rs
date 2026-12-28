@@ -1,7 +1,6 @@
-//! Engine transport abstraction.
-//!
-//! Defines how OxenDock may reach a container engine. Phase 1 only declares
-//! the types; no connection is attempted.
+//! Engine transport abstraction, endpoint normalization, metadata, and structured errors.
+
+use serde::{Deserialize, Serialize};
 
 /// Supported container engine backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,15 +9,31 @@ pub enum EngineKind {
     Podman,
 }
 
-/// Transport mechanism for reaching an engine on Windows.
+/// Transport mechanism for reaching an engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transport {
     /// Windows named pipe (e.g. `\\.\pipe\docker_engine`).
     NamedPipe(String),
-    /// TCP endpoint (host:port).
+    /// TCP/HTTP endpoint (host:port).
     Tcp { host: String, port: u16 },
-    /// Unix socket accessible from Windows (e.g. via WSL2).
+    /// Unix socket path (e.g. `/var/run/docker.sock`).
     UnixSocket(String),
+}
+
+impl Transport {
+    pub fn display_endpoint(&self) -> String {
+        match self {
+            Transport::NamedPipe(path) => {
+                if path.starts_with("npipe://") {
+                    path.clone()
+                } else {
+                    format!("npipe://{path}")
+                }
+            }
+            Transport::Tcp { host, port } => format!("tcp://{host}:{port}"),
+            Transport::UnixSocket(path) => format!("unix://{path}"),
+        }
+    }
 }
 
 /// Configuration for connecting to an engine.
@@ -29,18 +44,86 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
+    /// Parse a user-supplied or `DOCKER_HOST` endpoint string into a `ConnectionConfig`.
+    pub fn parse_endpoint(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("Docker endpoint cannot be empty".into());
+        }
+        if let Some(rest) = trimmed.strip_prefix("npipe://") {
+            let normalized = rest.replace('\\', "/");
+            let pipe = if normalized.starts_with("//./pipe/") {
+                normalized
+            } else {
+                format!("//./pipe/{}", normalized.trim_start_matches('/'))
+            };
+            return Ok(Self {
+                kind: EngineKind::Docker,
+                transport: Transport::NamedPipe(format!("npipe://{pipe}")),
+            });
+        }
+        if trimmed.starts_with(r"\\.\pipe\") || trimmed.starts_with("//./pipe/") {
+            let normalized = trimmed.replace('\\', "/");
+            return Ok(Self {
+                kind: EngineKind::Docker,
+                transport: Transport::NamedPipe(format!("npipe://{normalized}")),
+            });
+        }
+        if let Some(path) = trimmed.strip_prefix("unix://") {
+            if path.is_empty() {
+                return Err("Unix socket path cannot be empty".into());
+            }
+            return Ok(Self {
+                kind: EngineKind::Docker,
+                transport: Transport::UnixSocket(path.to_string()),
+            });
+        }
+        if let Some(tcp) = trimmed
+            .strip_prefix("tcp://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+        {
+            let host_port = tcp.trim_end_matches('/');
+            let (host, port_str) = host_port
+                .rsplit_once(':')
+                .ok_or_else(|| format!("Invalid TCP endpoint '{trimmed}'; expected host:port"))?;
+            let host = host.trim_matches(['[', ']']);
+            if host.is_empty() {
+                return Err(format!("Invalid TCP host in endpoint '{trimmed}'"));
+            }
+            let port = port_str
+                .parse::<u16>()
+                .map_err(|_| format!("Invalid TCP port '{port_str}' in endpoint '{trimmed}'"))?;
+            return Ok(Self {
+                kind: EngineKind::Docker,
+                transport: Transport::Tcp {
+                    host: host.to_string(),
+                    port,
+                },
+            });
+        }
+        if trimmed.starts_with('/') {
+            return Ok(Self {
+                kind: EngineKind::Docker,
+                transport: Transport::UnixSocket(trimmed.to_string()),
+            });
+        }
+        Err(format!(
+            "Unsupported Docker endpoint '{trimmed}'. Use npipe://, unix://, or tcp://host:port."
+        ))
+    }
+
+    pub fn display_endpoint(&self) -> String {
+        self.transport.display_endpoint()
+    }
+
     pub fn docker_client(&self) -> Result<bollard::Docker, String> {
         match &self.transport {
             Transport::NamedPipe(path) => {
                 #[cfg(windows)]
                 {
-                    let path = if path.starts_with("npipe://") {
-                        path.clone()
-                    } else {
-                        format!("npipe://{path}")
-                    };
+                    let normalized = path.trim_start_matches("npipe://").replace('\\', "/");
                     bollard::Docker::connect_with_named_pipe(
-                        &path,
+                        &normalized,
                         30,
                         bollard::API_DEFAULT_VERSION,
                     )
@@ -84,5 +167,195 @@ impl Default for ConnectionConfig {
                 transport: Transport::UnixSocket("/var/run/docker.sock".into()),
             }
         }
+    }
+}
+
+/// Metadata reported by a connected Docker Engine.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineMetadata {
+    pub version: String,
+    pub api_version: String,
+    pub min_api_version: String,
+    pub os: String,
+    pub os_type: String,
+    pub architecture: String,
+    pub kernel_version: String,
+    pub server_name: String,
+    pub storage_driver: String,
+    pub endpoint: String,
+    pub ncpu: i64,
+    pub mem_total_bytes: i64,
+    pub latency_ms: u64,
+    pub containers_running: i64,
+    pub containers_paused: i64,
+    pub containers_stopped: i64,
+    pub images_count: i64,
+}
+
+/// Summary of Docker-managed storage from `/system/df` (separate from host disk).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockerStorageSummary {
+    pub available: bool,
+    pub images_size_bytes: u64,
+    pub containers_rw_bytes: u64,
+    pub volumes_size_bytes: u64,
+    pub build_cache_bytes: u64,
+    pub total_bytes: u64,
+    pub layers_size_bytes: u64,
+}
+
+/// Structured, actionable error report explaining what happened and what the user can do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StructuredError {
+    pub title: String,
+    pub what_happened: String,
+    pub likely_cause: String,
+    pub suggested_action: String,
+    pub retryable: bool,
+    pub raw_detail: String,
+}
+
+impl StructuredError {
+    pub fn classify(context: &str, detail: &str) -> Self {
+        let lower = detail.to_lowercase();
+        if lower.contains("pipe")
+            || lower.contains("no such file or directory")
+            || lower.contains("hyper legacy")
+            || lower.contains("engine is unavailable")
+            || lower.contains("not connected")
+        {
+            Self {
+                title: "Docker Engine unavailable".into(),
+                what_happened: format!("{context}: could not reach the Docker Engine endpoint."),
+                likely_cause:
+                    "Docker Desktop or the Docker Engine service is not running, or the endpoint is incorrect."
+                        .into(),
+                suggested_action:
+                    "Start Docker Desktop (or your Docker service), wait until it finishes initializing, then retry."
+                        .into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("permission denied") || lower.contains("access is denied") {
+            Self {
+                title: "Permission denied".into(),
+                what_happened: format!("{context}: access to the Docker Engine was denied."),
+                likely_cause:
+                    "The current user does not have permission to access the Docker pipe or socket."
+                        .into(),
+                suggested_action:
+                    "Check that your user belongs to the docker-users (Windows) or docker (Linux) group, or run Docker Desktop."
+                        .into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("unauthorized")
+            || lower.contains("authentication required")
+            || lower.contains("pull access denied")
+            || lower.contains("denied: requested access")
+        {
+            Self {
+                title: "Registry authentication failed".into(),
+                what_happened: format!("{context}: registry rejected the request."),
+                likely_cause:
+                    "The image may be private, credentials may be missing or expired, or the repository name is wrong."
+                        .into(),
+                suggested_action:
+                    "Sign in to the registry on the Registries page or verify the repository name and tag."
+                        .into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("api version") || lower.contains("client version") {
+            Self {
+                title: "API version mismatch".into(),
+                what_happened: format!("{context}: incompatible Docker API version."),
+                likely_cause:
+                    "The Docker Engine is older or newer than the API version negotiated by the client."
+                        .into(),
+                suggested_action: "Update Docker Desktop / Docker Engine or check engine compatibility."
+                    .into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("connection refused") || lower.contains("no such host") {
+            Self {
+                title: "Endpoint unreachable".into(),
+                what_happened: format!("{context}: the configured host refused the connection."),
+                likely_cause:
+                    "The remote or TCP Docker endpoint is wrong, blocked by a firewall, or not listening."
+                        .into(),
+                suggested_action:
+                    "Verify the Docker endpoint in Settings or clear it to use automatic discovery."
+                        .into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("timeout") || lower.contains("timed out") {
+            Self {
+                title: "Operation timed out".into(),
+                what_happened: format!("{context}: the request exceeded its timeout."),
+                likely_cause:
+                    "Docker Engine may be overloaded, starting up, or experiencing network latency."
+                        .into(),
+                suggested_action: "Wait a moment and retry the operation.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("conflict")
+            || lower.contains("already in use")
+            || lower.contains("is running")
+        {
+            Self {
+                title: "Resource conflict".into(),
+                what_happened: format!("{context}: the resource cannot be modified in its current state."),
+                likely_cause:
+                    "A container, network, or volume with the same name exists or is actively in use."
+                        .into(),
+                suggested_action:
+                    "Stop or detach dependent containers first, or explicitly enable force removal where supported."
+                        .into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("no such") || lower.contains("not found") || lower.contains("404")
+        {
+            Self {
+                title: "Resource not found".into(),
+                what_happened: format!("{context}: the requested Docker resource does not exist."),
+                likely_cause:
+                    "The container, image, volume, network, or shell may have been removed or is unavailable."
+                        .into(),
+                suggested_action: "Refresh the inventory to synchronize with Docker Engine.".into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("daemon") || lower.contains("ipc") {
+            Self {
+                title: "OxenDock daemon error".into(),
+                what_happened: format!("{context}: failed to communicate with oxendockd."),
+                likely_cause:
+                    "The background daemon may be stopped or its IPC endpoint may be invalid."
+                        .into(),
+                suggested_action:
+                    "Start or restart the OxenDock daemon from Diagnostics or the Dashboard.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else {
+            Self {
+                title: context.to_string(),
+                what_happened: detail.to_string(),
+                likely_cause: "Docker Engine returned an error for this operation.".into(),
+                suggested_action: "Review the detail below and retry if the issue is transient."
+                    .into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        format!("{} — {}", self.title, self.what_happened)
     }
 }

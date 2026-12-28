@@ -17,30 +17,21 @@ Host metrics: sysinfo 0.33
 
 | Area | Status | Evidence |
 |---|---|---|
-| Native egui desktop UI | Implemented | `src/app.rs`, `src/ui/` |
-| Independent `oxendockd` daemon | Implemented | `src/bin/oxendockd.rs`, `src/daemon/` |
-| Named-pipe daemon IPC | Implemented and Windows-tested | `src/daemon/transport.rs` |
-| Unix socket daemon IPC | Implemented | Linux runner/host test pending |
+| Native egui desktop UI & design system | Implemented | `src/app.rs`, `src/ui/{theme,components,topbar,sidebar}.rs` |
+| Independent `oxendockd` daemon & IPC | Implemented | `src/bin/oxendockd.rs`, `src/daemon/` |
 | `oxendock` daemon CLI | Implemented | `src/bin/oxendock.rs` |
-| Desktop daemon health state | Implemented | `src/runtime/`, `src/app.rs`, `src/ui/dashboard.rs` |
-| Host disk monitoring | Implemented | `src/system/disk.rs` |
-| JSON settings persistence | Implemented | `src/state/settings.rs` |
-| Async command/event runtime | Implemented | `src/runtime/` |
-| Docker Desktop named-pipe discovery | Implemented | `src/docker/connection.rs`, `src/docker/mod.rs` |
-| Docker API health check | Implemented | `DockerService::health_check` |
-| Container lifecycle API calls | Implemented | `src/runtime/executor.rs` |
-| Container inspect and logs | Implemented | `src/runtime/executor.rs` |
-| Image listing and pull API calls | Implemented | `src/runtime/executor.rs` |
-| Network list/connect/disconnect | Implemented | `src/runtime/executor.rs` |
-| Docker daemon | External dependency | Docker Desktop or another Docker-compatible engine |
-| Dedicated `oxendockd` daemon | Implemented foundation | Health, version, info and shutdown protocol |
-| WSL2 backend | Not implemented | No WSL distribution lifecycle or bridge |
-| OCI image engine | Not implemented | No manifest, registry, digest, or layer subsystem |
-| Native Linux runtime | Not implemented | No namespaces, cgroups, overlayfs, or seccomp |
-| Docker-compatible API server | Not implemented | OxenDock is currently an API client |
-| OxenDock CLI | Not implemented | No CLI binary or command parser |
-| Volumes UI and engine operations | UI foundation only | `src/ui/volumes.rs` |
-| Cloud Hub UI | UI foundation only | `src/ui/cloud_hub.rs` |
+| Host CPU/RAM/Disk & app footprint monitor | Implemented | `src/system/{cpu,memory,disk}.rs` |
+| Per-user JSON settings persistence | Implemented | `src/state/settings.rs` |
+| Bounded async command/event runtime | Implemented | `src/runtime/{events,executor}.rs` |
+| Docker connection, metadata, `/system/df` | Implemented | `src/docker/{connection,mod}.rs` |
+| Container lifecycle, logs, exec terminal, stats | Implemented | `src/docker/{containers,logs,exec}.rs` |
+| Image lifecycle & real per-layer progress | Implemented | `src/docker/images.rs` |
+| Volume CRUD & mount cross-referencing | Implemented | `src/docker/volumes.rs` |
+| Network CRUD, IPAM, attach/detach | Implemented | `src/docker/networks.rs` |
+| Docker Compose detection & lifecycle | Implemented | `src/docker/compose.rs` |
+| Registry profiles & Windows Credential Manager | Implemented | `src/cloud/authentication.rs` |
+| Cloud Hub Docker Hub search | Implemented | `src/cloud/{docker_hub,search}.rs` |
+| WSL2 backend / native OCI runtime | Not implemented | Future roadmap; OxenDock manages an external Docker Engine |
 
 ## Current Runtime Flow
 

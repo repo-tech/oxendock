@@ -118,18 +118,18 @@ The release profile is configured for a small native binary; it does not require
 
 | Area | Status | Details |
 |---|---|---|
-| Docker connection | Implemented | Docker Desktop named pipe, Docker context, Unix socket, HTTP/TCP discovery |
-| Engine health | Implemented | Docker API ping and connection state |
-| Containers | Implemented | List, start, stop, restart, pause, unpause, remove |
-| Container details | Implemented | Docker inspect response |
-| Container logs | Implemented | Stdout/stderr log streaming |
-| Images | Implemented | List local images and pull images |
-| Pull progress | Implemented | Live Docker pull status and progress detail |
-| Networks | Implemented | List, connect, disconnect |
-| Dashboard | Implemented | Real engine, container, image, and disk state |
-| Settings | Implemented | Theme and system refresh persistence |
-| Cloud Hub | UI foundation | Registry operations planned |
-| Volumes | UI foundation | Volume operations planned |
+| Docker connection | Implemented | Active Docker context, Windows named pipe (`//./pipe/...`), Unix socket, HTTP/TCP, custom endpoint, latency, auto-reconnect backoff |
+| Engine health & Diagnostics | Implemented | Independent Engine & Daemon probes, Compose detection, credential store status, structured error diagnostics, report copy |
+| Containers | Implemented | List, create, start, stop, restart, pause, unpause, kill, rename, remove, prune, search/filter/sort, multi-select, context menus |
+| Container details | Implemented | 9 tabs: Overview, Live Logs, Inspect (searchable JSON), Interactive Terminal (Docker Exec), Stats + sparklines, Environment, Ports, Mounts, Networks |
+| Images | Implemented | List, filter, multi-tag display, pull with real per-layer progress & cancel, push, tag, inspect, layers/history, remove, prune |
+| Volumes | Implemented | List, search, unused filter, create, inspect, remove, prune, container mount cross-referencing |
+| Networks | Implemented | List, search, create with IPAM subnet/gateway, inspect, connect/disconnect container picker, remove, prune |
+| Docker Compose | Implemented | Auto-detect `docker compose` / `docker-compose`, project discovery, YAML validate/up/start/stop/restart/rebuild/pull/down/logs |
+| Registries | Implemented | Docker Hub & custom registry profiles; Windows Credential Manager secure storage via native `advapi32` (never plaintext/logged) |
+| Cloud Hub | Implemented | Real Docker Hub search via Docker Engine `/images/search` API with one-click pull |
+| Resource Monitor | Implemented | Persistent `sysinfo` host CPU/RAM/Disk, OxenDock process footprint, Docker `/system/df` storage (strictly separated), per-container live stats |
+| Settings | Implemented | Dark/Light/System themes, custom Docker endpoint, default shell, polling interval, auto-reconnect, collapsible sidebar |
 
 ### Runtime Boundary
 

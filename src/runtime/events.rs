@@ -1,66 +1,205 @@
-//! Application commands and events.
-//!
-//! Phase 1 implements only the commands/events needed for the working GUI
-//! foundation. Additional command/variant types are added in later phases.
+//! Application commands and events exchanged between UI and background runtime.
 
-use crate::state::app_state::{DiskInfo, EngineStatus};
+use crate::cloud::search::RegistrySearchResult;
+use crate::docker::compose::{ComposeAction, ComposeEnvironment, ComposeProject};
+use crate::docker::connection::{DockerStorageSummary, EngineMetadata, StructuredError};
+use crate::docker::containers::{ContainerStatsSnapshot, CreateContainerSpec};
+use crate::docker::images::ImageLayerProgress;
+use crate::docker::logs::LogEntry;
+use crate::docker::networks::CreateNetworkSpec;
+use crate::docker::volumes::CreateVolumeSpec;
+use crate::state::app_state::{ActivityEntry, DiskInfo, EngineStatus};
+use crate::system::cpu::HostMetricsSnapshot;
 
 /// Commands sent from the UI to the background runtime.
 #[derive(Debug, Clone)]
 pub enum Command {
-    /// Refresh host system information (disk, etc.).
+    // System & daemon
     RefreshSystemInformation,
     ConnectDocker,
+    PingDocker,
+    FetchEngineMetadata,
+    FetchDockerStorage,
     StartDockerDesktop,
     InstallDockerDesktop,
     RefreshDaemon,
     StartDaemon,
     StopDaemon,
-    /// Request a graceful shutdown of the background runtime.
     Shutdown,
-    /// Docker-related commands
-    ///
-    /// Container management
+
+    // Containers
     ListContainers,
-    StartContainer(String),        // container ID/name
-    StopContainer(String, u64),    // container ID, timeout
-    RestartContainer(String, u64), // container ID, timeout in seconds
+    CreateContainer(CreateContainerSpec),
+    StartContainer(String),
+    StopContainer(String, u64),
+    RestartContainer(String, u64),
     PauseContainer(String),
     UnpauseContainer(String),
-    RemoveContainer(String, u64), // container ID, timeout in seconds
-    /// Image management
-    PullImage(String, String), // repository, tag
-    InspectContainer(String),     // container ID/name
+    KillContainer(String),
+    RenameContainer(String, String),
+    RemoveContainer(String, bool, bool), // (id, force, remove_volumes)
+    PruneContainers,
+    InspectContainer(String),
+    FetchContainerStats(String),
+
+    // Container logs (streaming + cancellation)
     StreamLogs(String),
+    StopLogStream,
+
+    // Container interactive exec terminal
+    StartExecSession {
+        container_id: String,
+        shell: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
+    SendExecInput(Vec<u8>),
+    ResizeExec {
+        cols: u16,
+        rows: u16,
+    },
+    StopExecSession,
+
+    // Images
     ListImages,
-    /// Network management
+    InspectImage(String),
+    FetchImageHistory(String),
+    TagImage {
+        source: String,
+        repo: String,
+        tag: String,
+    },
+    RemoveImage {
+        reference: String,
+        force: bool,
+    },
+    PruneImages {
+        dangling_only: bool,
+    },
+    PullImage {
+        repository: String,
+        tag: String,
+        registry_id: Option<String>,
+    },
+    PushImage {
+        reference: String,
+        registry_id: Option<String>,
+    },
+    CancelImageTransfer,
+
+    // Volumes
+    ListVolumes,
+    CreateVolume(CreateVolumeSpec),
+    InspectVolume(String),
+    RemoveVolume {
+        name: String,
+        force: bool,
+    },
+    PruneVolumes,
+
+    // Networks
     ListNetworks,
+    CreateNetwork(CreateNetworkSpec),
+    InspectNetwork(String),
+    RemoveNetwork(String),
     ConnectNetwork(String, String),    // network ID, container ID
     DisconnectNetwork(String, String), // network ID, container ID
+    PruneNetworks,
+
+    // Compose
+    DetectCompose,
+    ListComposeProjects,
+    RunComposeAction {
+        project: Option<String>,
+        file: Option<String>,
+        action: ComposeAction,
+    },
+
+    // Cloud Hub / Registry search
+    SearchDockerHub(String),
 }
 
 /// Events produced by the background runtime and consumed by the UI.
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// Host system information has been refreshed.
+    // System & daemon
     SystemInformationUpdated(DiskInfo),
-    /// Engine connection status changed.
+    AllDisksUpdated(Vec<DiskInfo>),
+    HostMetricsUpdated(HostMetricsSnapshot),
     EngineConnectionChanged(EngineStatus),
+    EngineMetadataUpdated(Box<EngineMetadata>),
+    DockerStorageUpdated(DockerStorageSummary),
     DaemonConnectionChanged(crate::daemon::transport::DaemonStatus),
     DaemonInfo(serde_json::Value),
-    /// A background operation failed.
+
+    // Errors & notifications
     OperationFailed(String),
-    /// Docker-related events
-    ContainerStarted(String), // container ID
-    ContainerStopped(String),          // container ID
-    ContainerDied(String),             // container ID
-    ContainerProgress(String, String), // container ID, status
+    StructuredError(StructuredError),
+    OperationSucceeded {
+        title: String,
+        message: String,
+    },
+    ActivityEvent(ActivityEntry),
+
+    // Containers
     ContainerList(Vec<bollard::models::ContainerSummary>),
     ContainerInspect(Box<bollard::models::ContainerInspectResponse>),
-    ContainerLogs(Vec<String>),
+    ContainerStats(ContainerStatsSnapshot),
+    ContainerStarted(String),
+    ContainerStopped(String),
+    ContainerDied(String),
+    ContainerProgress(String, String),
+
+    // Logs
+    ContainerLogBatch(Vec<LogEntry>),
+    ContainerLogStreamState(bool),
+
+    // Interactive exec terminal
+    ExecStarted {
+        container_id: String,
+        exec_id: String,
+        shell: String,
+    },
+    ExecOutput(String),
+    ExecExited {
+        exit_code: Option<i64>,
+        error: Option<String>,
+    },
+
+    // Images
     ImageList(Vec<bollard::models::ImageSummary>),
+    ImageInspect(Box<bollard::models::ImageInspect>),
+    ImageHistory(Vec<bollard::models::ImageHistoryResponseItem>),
+    ImageTransferStarted {
+        reference: String,
+        operation: String,
+    },
+    ImageLayerProgress(ImageLayerProgress),
+    ImageTransferFinished {
+        reference: String,
+        operation: String,
+        error: Option<String>,
+    },
+
+    // Volumes
+    VolumeList(Vec<bollard::models::Volume>),
+    VolumeInspect(Box<bollard::models::Volume>),
+
+    // Networks
     NetworkList(Vec<bollard::models::Network>),
-    ImagePullProgress(String, f32), // image ID, progress
+    NetworkInspect(Box<bollard::models::NetworkInspect>),
+
+    // Compose
+    ComposeEnvDetected(ComposeEnvironment),
+    ComposeProjectList(Vec<ComposeProject>),
+    ComposeActionOutput {
+        action: String,
+        output: String,
+        is_error: bool,
+    },
+
+    // Cloud Hub
+    CloudSearchResults(Vec<RegistrySearchResult>),
 }
 
 impl From<DiskInfo> for Event {
@@ -72,11 +211,5 @@ impl From<DiskInfo> for Event {
 impl From<EngineStatus> for Event {
     fn from(status: EngineStatus) -> Self {
         Event::EngineConnectionChanged(status)
-    }
-}
-
-impl From<String> for Event {
-    fn from(s: String) -> Self {
-        Event::ContainerStarted(s)
     }
 }

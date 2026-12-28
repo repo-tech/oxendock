@@ -1,16 +1,21 @@
-//! Host memory information.
-//!
-//! Real sysinfo wrapper declared for future resource-monitoring phases.
-//! Not yet wired into the UI.
+//! Host memory information via sysinfo.
 
-use sysinfo::System;
+use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
 /// Return total host physical memory in bytes.
 pub fn total_memory_bytes() -> u64 {
-    System::new().total_memory()
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
+    );
+    sys.refresh_memory();
+    sys.total_memory()
 }
 
 /// Return available host physical memory in bytes.
 pub fn available_memory_bytes() -> u64 {
-    System::new().available_memory()
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
+    );
+    sys.refresh_memory();
+    sys.available_memory()
 }

@@ -1,77 +1,70 @@
-//! Container engine integration.
+//! Container engine integration via Bollard.
 //!
-//! Phase 1 does not connect to any engine. This module defines the transport
-//! abstraction and domain types that Phase 2 will implement against real
-//! Docker / Podman endpoints. No engine is contacted here.
+//! All Docker Engine API calls live in this module and its children so UI
+//! components remain decoupled from Bollard transport details.
 
+pub mod compose;
 pub mod connection;
 pub mod containers;
+pub mod exec;
 pub mod images;
 pub mod logs;
+pub mod networks;
 pub mod volumes;
 
-pub use connection::{ConnectionConfig, EngineKind, Transport};
+pub use connection::{
+    ConnectionConfig, DockerStorageSummary, EngineKind, EngineMetadata, StructuredError, Transport,
+};
 
 use bollard::Docker;
+use std::time::Instant;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DockerService {
     client: Docker,
+    endpoint: String,
 }
 
 impl DockerService {
-    pub fn connect() -> anyhow::Result<Self> {
+    fn candidate_configs(custom_endpoint: Option<&str>) -> (Vec<ConnectionConfig>, Vec<String>) {
         let mut attempts: Vec<ConnectionConfig> = Vec::new();
+        let mut errors = Vec::new();
 
-        #[cfg(windows)]
-        if let Ok(client) = Docker::connect_with_named_pipe_defaults() {
-            return Ok(Self { client });
+        if let Some(ep) = custom_endpoint.map(str::trim).filter(|s| !s.is_empty()) {
+            match ConnectionConfig::parse_endpoint(ep) {
+                Ok(cfg) => attempts.push(cfg),
+                Err(e) => errors.push(e),
+            }
+            return (attempts, errors);
         }
 
-        if let Ok(host) = std::env::var("DOCKER_HOST") {
-            if let Some(path) = host.strip_prefix("npipe://") {
-                attempts.push(ConnectionConfig {
-                    kind: EngineKind::Docker,
-                    transport: Transport::NamedPipe(format!("npipe://{path}")),
-                });
-            } else if let Some(path) = host.strip_prefix("unix://") {
-                attempts.push(ConnectionConfig {
-                    kind: EngineKind::Docker,
-                    transport: Transport::UnixSocket(path.to_string()),
-                });
-            } else if let Some(tcp) = host
-                .strip_prefix("tcp://")
-                .or_else(|| host.strip_prefix("http://"))
-                && let Some((host_name, port)) = tcp.rsplit_once(':')
-                && let Ok(port) = port.parse::<u16>()
-            {
-                attempts.push(ConnectionConfig {
-                    kind: EngineKind::Docker,
-                    transport: Transport::Tcp {
-                        host: host_name.to_string(),
-                        port,
-                    },
-                });
+        if let Ok(host) = std::env::var("DOCKER_HOST")
+            && !host.trim().is_empty()
+        {
+            match ConnectionConfig::parse_endpoint(&host) {
+                Ok(cfg) => attempts.push(cfg),
+                Err(e) => errors.push(e),
             }
         }
 
         #[cfg(windows)]
-        attempts.push(ConnectionConfig::default());
-        #[cfg(windows)]
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::NamedPipe(r"npipe:////./pipe/dockerDesktopLinuxEngine".into()),
-        });
-        #[cfg(windows)]
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::NamedPipe(r"npipe:////./pipe/docker_engine".into()),
-        });
+        {
+            attempts.push(ConnectionConfig {
+                kind: EngineKind::Docker,
+                transport: Transport::NamedPipe("npipe:////./pipe/dockerDesktopLinuxEngine".into()),
+            });
+            attempts.push(ConnectionConfig {
+                kind: EngineKind::Docker,
+                transport: Transport::NamedPipe("npipe:////./pipe/docker_engine".into()),
+            });
+        }
         #[cfg(unix)]
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::UnixSocket("/var/run/docker.sock".into()),
-        });
+        {
+            attempts.push(ConnectionConfig {
+                kind: EngineKind::Docker,
+                transport: Transport::UnixSocket("/var/run/docker.sock".into()),
+            });
+        }
         attempts.push(ConnectionConfig {
             kind: EngineKind::Docker,
             transport: Transport::Tcp {
@@ -80,11 +73,31 @@ impl DockerService {
             },
         });
 
-        let mut errors = Vec::new();
+        (attempts, errors)
+    }
+
+    pub fn connect() -> anyhow::Result<Self> {
+        Self::connect_with_endpoint(None)
+    }
+
+    pub fn connect_with_endpoint(custom_endpoint: Option<&str>) -> anyhow::Result<Self> {
+        let (attempts, mut errors) = Self::candidate_configs(custom_endpoint);
+
+        #[cfg(windows)]
+        if custom_endpoint.map(str::trim).is_none_or(str::is_empty)
+            && let Ok(client) = Docker::connect_with_named_pipe_defaults()
+        {
+            return Ok(Self {
+                client,
+                endpoint: r"npipe://\\.\pipe\docker_engine".into(),
+            });
+        }
+
         for config in attempts {
+            let endpoint = config.display_endpoint();
             match config.docker_client() {
-                Ok(client) => return Ok(Self { client }),
-                Err(error) => errors.push(error.to_string()),
+                Ok(client) => return Ok(Self { client, endpoint }),
+                Err(error) => errors.push(format!("{endpoint}: {error}")),
             }
         }
         anyhow::bail!(
@@ -93,79 +106,178 @@ impl DockerService {
         )
     }
 
+    pub async fn connect_with_health() -> anyhow::Result<Self> {
+        Self::connect_with_health_endpoint(None).await
+    }
+
+    pub async fn connect_with_health_endpoint(
+        custom_endpoint: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let (attempts, mut errors) = Self::candidate_configs(custom_endpoint);
+
+        #[cfg(windows)]
+        if custom_endpoint.map(str::trim).is_none_or(str::is_empty)
+            && let Ok(client) = Docker::connect_with_named_pipe_defaults()
+        {
+            let ping = tokio::time::timeout(std::time::Duration::from_secs(4), client.ping()).await;
+            if let Ok(Ok(_)) = ping {
+                return Ok(Self {
+                    client,
+                    endpoint: "npipe:////./pipe/docker_engine (active context)".into(),
+                });
+            }
+        }
+
+        for config in attempts {
+            let endpoint = config.display_endpoint();
+            match config.docker_client() {
+                Ok(client) => {
+                    let ping =
+                        tokio::time::timeout(std::time::Duration::from_secs(4), client.ping())
+                            .await;
+                    match ping {
+                        Ok(Ok(_)) => return Ok(Self { client, endpoint }),
+                        Ok(Err(e)) => errors.push(format!("{endpoint}: {e}")),
+                        Err(_) => errors.push(format!("{endpoint}: ping timed out")),
+                    }
+                }
+                Err(e) => errors.push(format!("{endpoint}: {e}")),
+            }
+        }
+
+        let detail = if errors.is_empty() {
+            "Docker Engine is unavailable. Start Docker Desktop, then retry.".to_string()
+        } else {
+            errors.join(" | ")
+        };
+        anyhow::bail!("{detail}");
+    }
+
     pub fn client(&self) -> &Docker {
         &self.client
     }
 
-    pub async fn connect_with_health() -> anyhow::Result<Self> {
-        let mut attempts: Vec<ConnectionConfig> = Vec::new();
-
-        if let Ok(host) = std::env::var("DOCKER_HOST") {
-            if let Some(path) = host.strip_prefix("npipe://") {
-                attempts.push(ConnectionConfig {
-                    kind: EngineKind::Docker,
-                    transport: Transport::NamedPipe(format!("npipe://{path}")),
-                });
-            } else if let Some(path) = host.strip_prefix("unix://") {
-                attempts.push(ConnectionConfig {
-                    kind: EngineKind::Docker,
-                    transport: Transport::UnixSocket(path.to_string()),
-                });
-            } else if let Some(tcp) = host
-                .strip_prefix("tcp://")
-                .or_else(|| host.strip_prefix("http://"))
-                && let Some((host_name, port)) = tcp.rsplit_once(':')
-                && let Ok(port) = port.parse::<u16>()
-            {
-                attempts.push(ConnectionConfig {
-                    kind: EngineKind::Docker,
-                    transport: Transport::Tcp {
-                        host: host_name.to_string(),
-                        port,
-                    },
-                });
-            }
-        }
-
-        #[cfg(windows)]
-        attempts.push(ConnectionConfig::default());
-        #[cfg(windows)]
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::NamedPipe(r"npipe:////./pipe/dockerDesktopLinuxEngine".into()),
-        });
-        #[cfg(windows)]
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::NamedPipe(r"npipe:////./pipe/docker_engine".into()),
-        });
-        #[cfg(unix)]
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::UnixSocket("/var/run/docker.sock".into()),
-        });
-        attempts.push(ConnectionConfig {
-            kind: EngineKind::Docker,
-            transport: Transport::Tcp {
-                host: "127.0.0.1".into(),
-                port: 2375,
-            },
-        });
-
-        for config in attempts {
-            if let Ok(client) = config.docker_client()
-                && let Ok(_) = client.ping().await
-            {
-                return Ok(Self { client });
-            }
-        }
-        anyhow::bail!("Docker Engine is unavailable. Start Docker Desktop, then retry.");
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
     }
 
     pub async fn health_check(&self) -> anyhow::Result<String> {
-        self.client
-            .ping()
+        tokio::time::timeout(std::time::Duration::from_secs(4), self.client.ping())
             .await
+            .map_err(|_| anyhow::anyhow!("Docker health check timed out"))?
             .map_err(|error| anyhow::anyhow!("Docker health check failed: {error}"))
+    }
+
+    /// Measure ping latency and gather real version + engine info from Docker.
+    pub async fn fetch_metadata(&self) -> anyhow::Result<EngineMetadata> {
+        let started = Instant::now();
+        self.health_check().await?;
+        let latency_ms = started.elapsed().as_millis() as u64;
+
+        let version = self.client.version().await.ok();
+        let info = self.client.info().await.ok();
+
+        Ok(EngineMetadata {
+            version: version
+                .as_ref()
+                .and_then(|v| v.version.clone())
+                .unwrap_or_default(),
+            api_version: version
+                .as_ref()
+                .and_then(|v| v.api_version.clone())
+                .unwrap_or_default(),
+            min_api_version: version
+                .as_ref()
+                .and_then(|v| v.min_api_version.clone())
+                .unwrap_or_default(),
+            os: info
+                .as_ref()
+                .and_then(|i| i.operating_system.clone())
+                .or_else(|| version.as_ref().and_then(|v| v.os.clone()))
+                .unwrap_or_default(),
+            os_type: info
+                .as_ref()
+                .and_then(|i| i.os_type.clone())
+                .unwrap_or_default(),
+            architecture: info
+                .as_ref()
+                .and_then(|i| i.architecture.clone())
+                .or_else(|| version.as_ref().and_then(|v| v.arch.clone()))
+                .unwrap_or_default(),
+            kernel_version: info
+                .as_ref()
+                .and_then(|i| i.kernel_version.clone())
+                .or_else(|| version.as_ref().and_then(|v| v.kernel_version.clone()))
+                .unwrap_or_default(),
+            server_name: info
+                .as_ref()
+                .and_then(|i| i.name.clone())
+                .unwrap_or_default(),
+            storage_driver: info
+                .as_ref()
+                .and_then(|i| i.driver.clone())
+                .unwrap_or_default(),
+            endpoint: self.endpoint.clone(),
+            ncpu: info.as_ref().and_then(|i| i.ncpu).unwrap_or(0),
+            mem_total_bytes: info.as_ref().and_then(|i| i.mem_total).unwrap_or(0),
+            latency_ms,
+            containers_running: info
+                .as_ref()
+                .and_then(|i| i.containers_running)
+                .unwrap_or(0),
+            containers_paused: info.as_ref().and_then(|i| i.containers_paused).unwrap_or(0),
+            containers_stopped: info
+                .as_ref()
+                .and_then(|i| i.containers_stopped)
+                .unwrap_or(0),
+            images_count: info.as_ref().and_then(|i| i.images).unwrap_or(0),
+        })
+    }
+
+    /// Query Docker-managed storage via `/system/df` (never mixed with host disk).
+    pub async fn fetch_storage_summary(&self) -> anyhow::Result<DockerStorageSummary> {
+        let df = tokio::time::timeout(std::time::Duration::from_secs(10), self.client.df(None))
+            .await
+            .map_err(|_| anyhow::anyhow!("Docker storage query timed out"))?
+            .map_err(|e| anyhow::anyhow!("Docker storage query failed: {e}"))?;
+
+        let images_size_bytes = df
+            .image_usage
+            .as_ref()
+            .and_then(|u| u.total_size)
+            .unwrap_or(0)
+            .max(0) as u64;
+        let containers_rw_bytes = df
+            .container_usage
+            .as_ref()
+            .and_then(|u| u.total_size)
+            .unwrap_or(0)
+            .max(0) as u64;
+        let volumes_size_bytes = df
+            .volume_usage
+            .as_ref()
+            .and_then(|u| u.total_size)
+            .unwrap_or(0)
+            .max(0) as u64;
+        let build_cache_bytes = df
+            .build_cache_usage
+            .as_ref()
+            .and_then(|u| u.total_size)
+            .unwrap_or(0)
+            .max(0) as u64;
+        let total_bytes = images_size_bytes
+            .saturating_add(containers_rw_bytes)
+            .saturating_add(volumes_size_bytes)
+            .saturating_add(build_cache_bytes);
+
+        Ok(DockerStorageSummary {
+            available: true,
+            images_size_bytes,
+            containers_rw_bytes,
+            volumes_size_bytes,
+            build_cache_bytes,
+            total_bytes,
+            layers_size_bytes: 0,
+        })
     }
 }

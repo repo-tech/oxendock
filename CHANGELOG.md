@@ -36,11 +36,33 @@
 
 ## [Unreleased]
 
+### Added
+- Complete native UI/UX redesign with Dark and Light design tokens, reusable component kit (`components.rs`), collapsible grouped sidebar, overlap-free adaptive top bar, notifications popover, toast banners, and keyboard shortcuts (`Ctrl+1`..`Ctrl+9`, `Ctrl+,`, `Ctrl+R`)
+- Operational Dashboard with 6 live metric cards, Docker Engine metadata (version, API, OS/arch, endpoint, ping latency), independent daemon status, separated Host vs. Docker `/system/df` storage, container activity list, and real-time Docker Engine event feed
+- Full container management: create modal, kill, rename, prune stopped, search, state filter chips, sorting, multi-select bulk actions, right-click context menus, confirmation dialogs, and 9-tab details panel (Overview, Live Logs, Inspect JSON, Interactive Docker Exec Terminal, Stats with sparklines, Environment with secret masking, Ports, Mounts, Networks)
+- Full image lifecycle: filter (All/Tagged/Untagged), real per-layer pull/push progress with cancellation, tag modal, push modal, prune untagged/unused, and 5-tab details panel (Overview, Tags, Layers/history, Config & Env, Container usage)
+- Dedicated Volumes page with CRUD, unused filter, mount cross-referencing, inspection, and prune confirmation
+- Dedicated Networks page with CRUD, IPAM subnet/gateway config & inspection, container picker attach/detach, and prune confirmation
+- Docker Compose page with CLI detection (`docker compose` / `docker-compose`), project discovery, YAML file runner, validate/up/start/stop/restart/rebuild/pull/down/logs
+- Registries page with Windows Credential Manager secure storage via native `advapi32` (zero plaintext secrets)
+- Cloud Hub real Docker Hub search via Docker Engine `/images/search` API with one-click pull
+- Dedicated Resource Monitor page separating Host CPU/RAM/Disk, OxenDock process footprint, Docker `/system/df` storage, and per-container live stats
+- Diagnostics page with independent Engine/Daemon/Compose/Credential probes, structured error history, recovery actions, and copyable report
+- Unit test suite (`tests/unit_tests.rs`) and full real Docker Engine lifecycle integration test (`tests/docker_integration.rs`)
+
 ### Changed
-- Redesigned the native egui interface with compact professional navigation and status surfaces
-- Added live search and filtering for containers and images
-- Improved overview metrics, Docker/daemon status cards, storage display, and empty states
-- Reworked Cloud Hub, Volumes, Settings, and page headers for consistent industrial UI density
+- Replaced unbounded runtime channels with bounded `mpsc` channels and cancellable concurrent streaming tasks for logs, exec terminal, image transfers, and Docker events
+- Implemented adaptive polling (faster for active Stats/Resources, slower on inactive pages, exponential backoff when disconnected)
+- Moved Docker API logic out of `runtime/executor.rs` into modular `src/docker/{containers,images,volumes,networks,logs,exec,compose}.rs`
+- Persisted `settings.json` to per-user OS config directory (`%LOCALAPPDATA%\OxenDock\` / `~/.config/oxendock/`) with legacy read fallback
+
+### Fixed
+- Fixed Windows named-pipe normalization to match Bollard 0.22's forward-slash format (`//./pipe/...`) and active Docker context discovery
+- Fixed Light theme rendering (previously overwritten with dark colors)
+- Fixed `PullImage` falsely reporting completion after stream errors
+- Fixed `ImagePullProgress` always reporting `0.0`
+- Fixed `StartDockerDesktop` spawning multiple conflicting executables simultaneously
+- Eliminated redundant topbar/sidebar branding and overlapping controls on narrow windows
 
 
 ### Added

@@ -1,11 +1,10 @@
-//! Host system information.
+//! Host system information (real measurements via sysinfo).
 //!
-//! Provides real, non-blocking host metrics (disk, CPU, memory) for the top bar
-//! and dashboard. Only disk is consumed by Phase 1; CPU/memory are declared for
-//! future phases with real sysinfo wrappers.
+//! No simulated or hardcoded metrics.
 
 pub mod cpu;
 pub mod disk;
 pub mod memory;
 
-pub use disk::gather_disk_info;
+pub use cpu::{HostMetricsSnapshot, SystemMonitor};
+pub use disk::{format_bytes, gather_all_disks, gather_disk_info};

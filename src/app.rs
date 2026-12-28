@@ -1,114 +1,285 @@
-//! Main application.
+//! Main OxenDock desktop application shell.
 //!
-//! Ties together state, the background runtime, and the UI. The UI render loop
-//! never performs blocking work: it polls incoming events non-blockingly and
-//! dispatches commands to the shared Tokio runtime.
+//! Coordinates the pure presentation layer (`ui`), application state
+//! (`AppState`), adaptive background polling, keyboard navigation, and the
+//! bounded Tokio runtime channels. The render loop never performs blocking I/O.
 
+use crate::cloud::authentication::{delete_secret, save_profiles};
+use crate::constants;
+use crate::docker::images::ImageTransferState;
 use crate::runtime::events::{Command, Event};
-use crate::state::app_state::{AppState, Page};
+use crate::state::app_state::{
+    AppState, ConfirmAction, ContainerDetailTab, EngineStatus, NotificationLevel, Page,
+    current_clock_hms,
+};
 use crate::ui;
-use std::time::Instant;
+use bollard::models::ContainerSummaryStateEnum;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// The OxenDock desktop application (eframe frontend).
 pub struct OxenDockApp {
     state: AppState,
-    command_tx: mpsc::UnboundedSender<Command>,
-    event_rx: mpsc::UnboundedReceiver<Event>,
-    last_system_refresh: Option<Instant>,
+    command_tx: mpsc::Sender<Command>,
+    event_rx: mpsc::Receiver<Event>,
+    last_host_refresh: Option<Instant>,
+    last_inventory_refresh: Option<Instant>,
+    last_stats_refresh: Option<Instant>,
+    last_df_refresh: Option<Instant>,
+    last_reconnect_attempt: Option<Instant>,
+    theme_applied: bool,
+    last_theme: crate::state::settings::Theme,
 }
 
 impl OxenDockApp {
     pub fn new(
         state: AppState,
-        command_tx: mpsc::UnboundedSender<Command>,
-        event_rx: mpsc::UnboundedReceiver<Event>,
+        command_tx: mpsc::Sender<Command>,
+        event_rx: mpsc::Receiver<Event>,
     ) -> Self {
+        let last_theme = state.settings.theme;
         Self {
             state,
             command_tx,
             event_rx,
-            last_system_refresh: None,
+            last_host_refresh: None,
+            last_inventory_refresh: None,
+            last_stats_refresh: None,
+            last_df_refresh: None,
+            last_reconnect_attempt: None,
+            theme_applied: false,
+            last_theme,
         }
     }
 
-    /// Eframe entry point: called once after the window is created.
+    /// Called once after the window is created to kick off non-blocking startup probes.
     pub fn initialize(&mut self) {
-        // Kick off an initial asynchronous system information refresh.
-        let _ = self.command_tx.send(Command::RefreshSystemInformation);
-        let _ = self.command_tx.send(Command::RefreshDaemon);
-        let _ = self.command_tx.send(Command::ConnectDocker);
+        self.state.set_system_refreshing(true);
         self.state.containers_loading = true;
         self.state.images_loading = true;
+        self.state.volumes_loading = true;
         self.state.networks_loading = true;
-        let _ = self.command_tx.send(Command::ListContainers);
-        let _ = self.command_tx.send(Command::ListImages);
-        let _ = self.command_tx.send(Command::ListNetworks);
-        self.last_system_refresh = Some(Instant::now());
+        let _ = self.command_tx.try_send(Command::RefreshSystemInformation);
+        let _ = self.command_tx.try_send(Command::RefreshDaemon);
+        let _ = self.command_tx.try_send(Command::DetectCompose);
+        let _ = self.command_tx.try_send(Command::ConnectDocker);
+        let now = Instant::now();
+        self.last_host_refresh = Some(now);
+        self.last_inventory_refresh = Some(now);
+        self.last_df_refresh = Some(now);
+        self.last_reconnect_attempt = Some(now);
     }
 }
 
 impl eframe::App for OxenDockApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Apply the user's theme preference every frame (cheap, idempotent).
-        ui::theme::apply_theme(ctx, self.state.settings.theme);
+        // Apply theme only on startup or when changed (avoids per-frame style clones!).
+        if !self.theme_applied || self.last_theme != self.state.settings.theme {
+            ui::theme::apply_theme(ctx, self.state.settings.theme);
+            self.theme_applied = true;
+            self.last_theme = self.state.settings.theme;
+        }
+
+        // Keyboard shortcuts for workspace navigation and refresh.
+        self.handle_shortcuts(ctx);
 
         // Drain all pending background events without blocking the render loop.
         self.process_events(ctx);
 
-        // Controlled, non-blocking periodic system refresh.
-        self.maybe_refresh_system(ctx);
+        // Adaptive, non-blocking polling based on active page and engine state.
+        self.maybe_poll(ctx);
 
-        // Build the shell: top bar, sidebar, and central content area.
-        egui::TopBottomPanel::top("oxendock_topbar").show(ctx, |ui| {
-            ui::topbar::render_topbar(ui, &self.state, &self.command_tx);
-        });
-
-        // Left sidebar navigation.
+        // Left collapsible sidebar navigation.
+        let sidebar_width = if self.state.sidebar_collapsed {
+            constants::SIDEBAR_WIDTH_COLLAPSED
+        } else {
+            constants::SIDEBAR_WIDTH_EXPANDED
+        };
         let selected_page = egui::SidePanel::left("oxendock_sidebar")
             .resizable(false)
-            .default_width(208.0)
-            .show(ctx, |ui| {
-                ui::sidebar::render_sidebar(ui, &self.state, &self.command_tx)
-            })
+            .exact_width(sidebar_width)
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| ui::sidebar::render_sidebar(ui, &mut self.state))
             .inner;
 
         if let Some(page) = selected_page {
-            self.state.set_page(page);
+            self.switch_page(page);
             ctx.request_repaint();
         }
 
-        // Central content area for the currently selected page.
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::Frame::none()
-                .inner_margin(egui::Margin::symmetric(18.0, 14.0))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("oxendock-main-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            self.render_current_page(ui);
-                        });
-                });
-        });
+        // Top navigation bar (adapts cleanly to available width).
+        egui::TopBottomPanel::top("oxendock_topbar")
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| {
+                ui::topbar::render_topbar(ui, &mut self.state, &self.command_tx);
+            });
+
+        // Central content area.
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(ctx.style().visuals.window_fill)
+                    .inner_margin(egui::Margin::symmetric(16.0, 12.0)),
+            )
+            .show(ctx, |ui| {
+                if let Some((level, msg)) = self.state.toast_message.clone() {
+                    let mut dismissed = false;
+                    ui::components::toast_banner(ui, level, &msg, &mut dismissed);
+                    ui.add_space(6.0);
+                    if dismissed {
+                        self.state.toast_message = None;
+                    }
+                }
+
+                egui::ScrollArea::vertical()
+                    .id_salt("oxendock-main-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_current_page(ui);
+                    });
+            });
+
+        // Notifications popover window.
+        ui::topbar::render_notifications_window(ctx, &mut self.state);
+
+        // Global destructive-action confirmation modal.
+        if let Some(action) = self.state.confirm_action.clone()
+            && let Some(confirmed) = ui::components::render_confirm_dialog(ctx, &action)
+        {
+            self.state.confirm_action = None;
+            if confirmed {
+                self.execute_confirmed_action(action);
+            }
+        }
+
+        // Request a gentle background repaint so timers fire without busy-spinning.
+        let repaint_interval = if self.state.log_streaming
+            || self.state.terminal.active
+            || self.state.image_transfer.as_ref().is_some_and(|t| t.active)
+        {
+            Duration::from_millis(120)
+        } else {
+            Duration::from_millis(1_000)
+        };
+        ctx.request_repaint_after(repaint_interval);
     }
 }
 
 impl OxenDockApp {
-    /// Drain pending events and apply them to state. Never blocks.
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let target = ctx.input(|i| {
+            if !i.modifiers.command && !i.modifiers.ctrl {
+                return None;
+            }
+            if i.key_pressed(egui::Key::Num1) {
+                Some(Page::Dashboard)
+            } else if i.key_pressed(egui::Key::Num2) {
+                Some(Page::Containers)
+            } else if i.key_pressed(egui::Key::Num3) {
+                Some(Page::LocalImages)
+            } else if i.key_pressed(egui::Key::Num4) {
+                Some(Page::Volumes)
+            } else if i.key_pressed(egui::Key::Num5) {
+                Some(Page::Networks)
+            } else if i.key_pressed(egui::Key::Num6) {
+                Some(Page::Compose)
+            } else if i.key_pressed(egui::Key::Num7) {
+                Some(Page::Registries)
+            } else if i.key_pressed(egui::Key::Num8) {
+                Some(Page::CloudHub)
+            } else if i.key_pressed(egui::Key::Num9) {
+                Some(Page::ResourceMonitor)
+            } else if i.key_pressed(egui::Key::Comma) {
+                Some(Page::Settings)
+            } else {
+                None
+            }
+        });
+        if let Some(page) = target {
+            self.switch_page(page);
+            ctx.request_repaint();
+        }
+        if ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(egui::Key::R)) {
+            let _ = self.command_tx.try_send(Command::RefreshSystemInformation);
+            if self.state.engine_status.is_connected() {
+                let _ = self.command_tx.try_send(Command::ListContainers);
+                let _ = self.command_tx.try_send(Command::ListImages);
+                let _ = self.command_tx.try_send(Command::ListVolumes);
+                let _ = self.command_tx.try_send(Command::ListNetworks);
+            } else {
+                let _ = self.command_tx.try_send(Command::ConnectDocker);
+            }
+        }
+    }
+
+    fn switch_page(&mut self, page: Page) {
+        if self.state.page == page {
+            return;
+        }
+        self.state.set_page(page);
+        if self.state.engine_status.is_connected() {
+            match page {
+                Page::Containers => {
+                    let _ = self.command_tx.try_send(Command::ListContainers);
+                }
+                Page::LocalImages => {
+                    let _ = self.command_tx.try_send(Command::ListImages);
+                }
+                Page::Volumes => {
+                    let _ = self.command_tx.try_send(Command::ListVolumes);
+                }
+                Page::Networks => {
+                    let _ = self.command_tx.try_send(Command::ListNetworks);
+                }
+                Page::Compose => {
+                    self.state.compose_loading = true;
+                    let _ = self.command_tx.try_send(Command::ListComposeProjects);
+                }
+                Page::ResourceMonitor => {
+                    let _ = self.command_tx.try_send(Command::FetchDockerStorage);
+                    let _ = self.command_tx.try_send(Command::RefreshSystemInformation);
+                }
+                _ => {}
+            }
+        } else if page == Page::Compose {
+            let _ = self.command_tx.try_send(Command::DetectCompose);
+        }
+    }
+
     fn process_events(&mut self, ctx: &egui::Context) {
         let mut repaint = false;
         while let Ok(event) = self.event_rx.try_recv() {
             repaint = true;
             match event {
                 Event::SystemInformationUpdated(disk) => {
-                    tracing::debug!("system information updated: {:?}", disk.name);
                     self.state.set_system_refreshing(false);
                     self.state.update_disk_info(disk);
+                    self.state.last_sync_label = format!("Synced {}", current_clock_hms());
+                }
+                Event::AllDisksUpdated(disks) => {
+                    self.state.all_disks = disks;
+                }
+                Event::HostMetricsUpdated(snapshot) => {
+                    self.state.set_system_refreshing(false);
+                    self.state.push_host_sample(snapshot);
                 }
                 Event::EngineConnectionChanged(status) => {
-                    tracing::debug!("engine connection changed: {:?}", status.label());
+                    if matches!(status, EngineStatus::Disconnected(_)) {
+                        self.state.containers_loading = false;
+                        self.state.images_loading = false;
+                        self.state.volumes_loading = false;
+                        self.state.networks_loading = false;
+                    }
                     self.state.set_engine_status(status);
+                }
+                Event::EngineMetadataUpdated(meta) => {
+                    self.state.engine_metadata = Some(*meta);
+                }
+                Event::DockerStorageUpdated(df) => {
+                    self.state.docker_storage = df;
                 }
                 Event::DaemonConnectionChanged(status) => {
                     self.state.daemon_status = status;
@@ -117,49 +288,175 @@ impl OxenDockApp {
                     self.state.daemon_info = Some(info);
                 }
                 Event::OperationFailed(message) => {
-                    tracing::warn!("background operation failed: {}", message);
                     self.state.set_system_refreshing(false);
-                    self.state.set_operation_error(Some(message));
+                    self.state.set_operation_error(Some(message.clone()));
+                    self.state.push_notification(
+                        NotificationLevel::Error,
+                        "Operation failed",
+                        message,
+                    );
                 }
-                Event::ContainerStarted(id) => {
+                Event::StructuredError(err) => {
+                    self.state.set_system_refreshing(false);
+                    self.state.containers_loading = false;
+                    self.state.images_loading = false;
+                    self.state.volumes_loading = false;
+                    self.state.networks_loading = false;
+                    self.state.compose_loading = false;
+                    self.state.cloud_loading = false;
+                    if err.title == "Docker Engine unavailable"
+                        || err.title == "Endpoint unreachable"
+                    {
+                        self.state.engine_error = Some(err.clone());
+                    }
+                    self.state.push_error(err);
+                }
+                Event::OperationSucceeded { title, message } => {
                     self.state.set_operation_error(None);
-                    let _ = self.command_tx.send(Command::ListContainers);
-                    tracing::info!("container started: {}", id);
+                    self.state
+                        .push_notification(NotificationLevel::Success, title, message);
                 }
-                Event::ContainerStopped(id) => {
-                    self.state.set_operation_error(None);
-                    let _ = self.command_tx.send(Command::ListContainers);
-                    tracing::info!("container stopped: {}", id);
-                }
-                Event::ContainerDied(id) => {
-                    tracing::warn!("container died: {}", id);
-                }
-                Event::ContainerProgress(id, status) => {
-                    self.state.pull_progress.push(format!("{id}: {status}"));
-                    let _ = self.command_tx.send(Command::ListContainers);
+                Event::ActivityEvent(entry) => {
+                    self.state.push_activity(entry);
                 }
                 Event::ContainerList(containers) => {
                     self.state.containers_loading = false;
                     self.state.containers = containers;
+                    self.state.last_sync_label = format!("Synced {}", current_clock_hms());
                 }
                 Event::ContainerInspect(details) => {
                     self.state.inspected_container = Some(*details);
                 }
-                Event::ContainerLogs(lines) => {
-                    self.state.container_logs = lines;
+                Event::ContainerStats(snapshot) => {
+                    self.state.push_active_container_stats(snapshot);
+                }
+                Event::ContainerStarted(id) => {
+                    let short = &id[..id.len().min(12)];
+                    self.state.push_notification(
+                        NotificationLevel::Success,
+                        "Container started",
+                        format!("Container {short}"),
+                    );
+                }
+                Event::ContainerStopped(id) => {
+                    let short = &id[..id.len().min(12)];
+                    self.state.push_notification(
+                        NotificationLevel::Info,
+                        "Container stopped",
+                        format!("Container {short}"),
+                    );
+                }
+                Event::ContainerDied(id) => {
+                    tracing::warn!("container died: {id}");
+                }
+                Event::ContainerProgress(id, status) => {
+                    self.state.push_pull_log(format!("{id}: {status}"));
+                }
+                Event::ContainerLogBatch(entries) => {
+                    if !self.state.log_paused {
+                        self.state.container_logs.extend(entries);
+                    }
+                }
+                Event::ContainerLogStreamState(active) => {
+                    self.state.log_streaming = active;
+                }
+                Event::ExecStarted {
+                    container_id,
+                    exec_id,
+                    shell,
+                } => {
+                    self.state.terminal.active = true;
+                    self.state.terminal.container_id = container_id;
+                    self.state.terminal.exec_id = exec_id;
+                    self.state.terminal.shell = shell;
+                    self.state.terminal.error = None;
+                    self.state.terminal.exit_code = None;
+                }
+                Event::ExecOutput(text) => {
+                    self.state.terminal.append_output(&text);
+                }
+                Event::ExecExited { exit_code, error } => {
+                    self.state.terminal.active = false;
+                    self.state.terminal.exit_code = exit_code;
+                    if let Some(err) = error {
+                        self.state.terminal.error = Some(err);
+                    }
                 }
                 Event::ImageList(images) => {
                     self.state.images_loading = false;
                     self.state.images = images;
                 }
-                Event::NetworkList(networks) => {
-                    self.state.networks_loading = false;
-                    self.state.networks = networks;
+                Event::ImageInspect(insp) => {
+                    self.state.inspected_image = Some(*insp);
                 }
-                Event::ImagePullProgress(image, progress) => {
-                    self.state
-                        .pull_progress
-                        .push(format!("{image}: {:.0}%", progress));
+                Event::ImageHistory(hist) => {
+                    self.state.image_history = hist;
+                }
+                Event::ImageTransferStarted {
+                    reference,
+                    operation,
+                } => {
+                    self.state.image_transfer =
+                        Some(ImageTransferState::new(reference, &operation));
+                }
+                Event::ImageLayerProgress(layer) => {
+                    if let Some(transfer) = &mut self.state.image_transfer {
+                        transfer.update_layer(layer);
+                    }
+                }
+                Event::ImageTransferFinished { error, .. } => {
+                    if let Some(transfer) = &mut self.state.image_transfer {
+                        transfer.active = false;
+                        transfer.error = error;
+                        if transfer.error.is_none() {
+                            transfer.last_status = "Complete".into();
+                        }
+                    }
+                }
+                Event::VolumeList(vols) => {
+                    self.state.volumes_loading = false;
+                    self.state.volumes = vols;
+                }
+                Event::VolumeInspect(vol) => {
+                    self.state.inspected_volume = Some(*vol);
+                }
+                Event::NetworkList(nets) => {
+                    self.state.networks_loading = false;
+                    self.state.networks = nets;
+                }
+                Event::NetworkInspect(net) => {
+                    self.state.inspected_network = Some(*net);
+                }
+                Event::ComposeEnvDetected(env) => {
+                    self.state.compose_env = env;
+                }
+                Event::ComposeProjectList(projects) => {
+                    self.state.compose_loading = false;
+                    self.state.compose_projects = projects;
+                }
+                Event::ComposeActionOutput {
+                    action,
+                    output,
+                    is_error,
+                } => {
+                    self.state.compose_output = format!("[{action}]\n{output}");
+                    self.state.push_notification(
+                        if is_error {
+                            NotificationLevel::Error
+                        } else {
+                            NotificationLevel::Success
+                        },
+                        format!("Compose {action}"),
+                        if is_error {
+                            "Check Compose output for details."
+                        } else {
+                            "Completed."
+                        },
+                    );
+                }
+                Event::CloudSearchResults(results) => {
+                    self.state.cloud_loading = false;
+                    self.state.cloud_results = results;
                 }
             }
         }
@@ -168,37 +465,232 @@ impl OxenDockApp {
         }
     }
 
-    /// Send a RefreshSystemInformation command when the configured interval has
-    /// elapsed. The actual disk gathering happens on the background runtime.
-    fn maybe_refresh_system(&mut self, ctx: &egui::Context) {
-        let interval_ms = self.state.settings.system_refresh_ms;
-        let due = self
-            .last_system_refresh
-            .is_none_or(|last| last.elapsed() >= std::time::Duration::from_millis(interval_ms));
+    /// Adaptive polling: avoids unnecessary API calls and uses exponential backoff when offline.
+    fn maybe_poll(&mut self, _ctx: &egui::Context) {
+        let base_ms = self.state.settings.system_refresh_ms.max(1_000);
+        let is_connected = self.state.engine_status.is_connected();
 
-        if due {
-            self.state.set_system_refreshing(true);
-            let _ = self.command_tx.send(Command::RefreshSystemInformation);
-            let _ = self.command_tx.send(Command::RefreshDaemon);
-            let _ = self.command_tx.send(Command::ConnectDocker);
-            let _ = self.command_tx.send(Command::ListContainers);
-            let _ = self.command_tx.send(Command::ListImages);
-            let _ = self.command_tx.send(Command::ListNetworks);
-            self.last_system_refresh = Some(Instant::now());
-            ctx.request_repaint();
+        // 1. Host system metrics (moderate on Dashboard/Resources, slower elsewhere).
+        let host_interval = match self.state.page {
+            Page::Dashboard | Page::ResourceMonitor => Duration::from_millis(base_ms),
+            _ => Duration::from_millis(constants::INACTIVE_REFRESH_MS),
+        };
+        if self
+            .last_host_refresh
+            .is_none_or(|t| t.elapsed() >= host_interval)
+        {
+            self.last_host_refresh = Some(Instant::now());
+            let _ = self.command_tx.try_send(Command::RefreshSystemInformation);
+        }
+
+        // 2. When disconnected, reconnect with exponential backoff (never hammer every frame!).
+        if !is_connected {
+            if self.state.settings.auto_reconnect
+                && !matches!(
+                    self.state.engine_status,
+                    EngineStatus::Connecting | EngineStatus::NotConfigured
+                )
+            {
+                let shift = self.state.reconnect_failures.min(3);
+                let backoff_ms = (5_000u64 << shift).min(constants::MAX_BACKOFF_REFRESH_MS);
+                if self
+                    .last_reconnect_attempt
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(backoff_ms))
+                {
+                    self.last_reconnect_attempt = Some(Instant::now());
+                    let _ = self.command_tx.try_send(Command::ConnectDocker);
+                }
+            }
+            return;
+        }
+
+        // 3. Connected: refresh relevant inventory based on active page.
+        let inv_interval = match self.state.page {
+            Page::Dashboard
+            | Page::Containers
+            | Page::LocalImages
+            | Page::Volumes
+            | Page::Networks => Duration::from_millis(base_ms),
+            _ => Duration::from_millis(constants::INACTIVE_REFRESH_MS),
+        };
+        if self
+            .last_inventory_refresh
+            .is_none_or(|t| t.elapsed() >= inv_interval)
+        {
+            self.last_inventory_refresh = Some(Instant::now());
+            let _ = self.command_tx.try_send(Command::PingDocker);
+            let _ = self.command_tx.try_send(Command::RefreshDaemon);
+            match self.state.page {
+                Page::Dashboard => {
+                    let _ = self.command_tx.try_send(Command::ListContainers);
+                }
+                Page::Containers => {
+                    let _ = self.command_tx.try_send(Command::ListContainers);
+                }
+                Page::LocalImages => {
+                    let _ = self.command_tx.try_send(Command::ListImages);
+                }
+                Page::Volumes => {
+                    let _ = self.command_tx.try_send(Command::ListVolumes);
+                }
+                Page::Networks => {
+                    let _ = self.command_tx.try_send(Command::ListNetworks);
+                }
+                _ => {}
+            }
+        }
+
+        // 4. Docker `/system/df` storage summary (heavier API call — every 20s on Dashboard/Resources).
+        if matches!(self.state.page, Page::Dashboard | Page::ResourceMonitor)
+            && self
+                .last_df_refresh
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(20))
+        {
+            self.last_df_refresh = Some(Instant::now());
+            let _ = self.command_tx.try_send(Command::FetchDockerStorage);
+        }
+
+        // 5. Higher-frequency container stats when actively inspecting stats or on Resource Monitor.
+        let stats_due = self.last_stats_refresh.is_none_or(|t| {
+            t.elapsed() >= Duration::from_millis(constants::ACTIVE_STATS_REFRESH_MS)
+        });
+        if stats_due {
+            if self.state.page == Page::Containers
+                && self.state.container_detail_tab == ContainerDetailTab::Stats
+                && let Some(id) = &self.state.active_container_id
+            {
+                self.last_stats_refresh = Some(Instant::now());
+                let _ = self
+                    .command_tx
+                    .try_send(Command::FetchContainerStats(id.clone()));
+            } else if self.state.page == Page::ResourceMonitor {
+                self.last_stats_refresh = Some(Instant::now());
+                for c in self
+                    .state
+                    .containers
+                    .iter()
+                    .filter(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING))
+                    .take(12)
+                {
+                    if let Some(id) = &c.id {
+                        let _ = self
+                            .command_tx
+                            .try_send(Command::FetchContainerStats(id.clone()));
+                    }
+                }
+            }
         }
     }
 
-    /// Render the page currently selected in the navigation state.
+    fn execute_confirmed_action(&mut self, action: ConfirmAction) {
+        match action {
+            ConfirmAction::RemoveContainer {
+                id,
+                force,
+                remove_volumes,
+                ..
+            } => {
+                if self.state.active_container_id.as_deref() == Some(id.as_str()) {
+                    self.state.active_container_id = None;
+                }
+                self.state.selected_containers.remove(&id);
+                let _ =
+                    self.command_tx
+                        .try_send(Command::RemoveContainer(id, force, remove_volumes));
+            }
+            ConfirmAction::RemoveSelectedContainers { ids, force } => {
+                for id in ids {
+                    self.state.selected_containers.remove(&id);
+                    let _ = self
+                        .command_tx
+                        .try_send(Command::RemoveContainer(id, force, false));
+                }
+            }
+            ConfirmAction::PruneContainers => {
+                let _ = self.command_tx.try_send(Command::PruneContainers);
+            }
+            ConfirmAction::KillContainer { id, .. } => {
+                let _ = self.command_tx.try_send(Command::KillContainer(id));
+            }
+            ConfirmAction::RemoveImage { reference, force } => {
+                let _ = self
+                    .command_tx
+                    .try_send(Command::RemoveImage { reference, force });
+            }
+            ConfirmAction::PruneImages { dangling_only } => {
+                let _ = self
+                    .command_tx
+                    .try_send(Command::PruneImages { dangling_only });
+            }
+            ConfirmAction::RemoveVolume { name, force } => {
+                if self.state.active_volume_name.as_deref() == Some(name.as_str()) {
+                    self.state.active_volume_name = None;
+                    self.state.inspected_volume = None;
+                }
+                let _ = self
+                    .command_tx
+                    .try_send(Command::RemoveVolume { name, force });
+            }
+            ConfirmAction::PruneVolumes => {
+                let _ = self.command_tx.try_send(Command::PruneVolumes);
+            }
+            ConfirmAction::RemoveNetwork { id, .. } => {
+                if self.state.active_network_id.as_deref() == Some(id.as_str()) {
+                    self.state.active_network_id = None;
+                    self.state.inspected_network = None;
+                }
+                let _ = self.command_tx.try_send(Command::RemoveNetwork(id));
+            }
+            ConfirmAction::PruneNetworks => {
+                let _ = self.command_tx.try_send(Command::PruneNetworks);
+            }
+            ConfirmAction::ComposeDown { project, file } => {
+                let _ = self.command_tx.try_send(Command::RunComposeAction {
+                    project: Some(project),
+                    file,
+                    action: crate::docker::compose::ComposeAction::Down,
+                });
+            }
+            ConfirmAction::DeleteRegistry { id, .. } => {
+                if let Some(pos) = self.state.registry_profiles.iter().position(|p| p.id == id) {
+                    let removed = self.state.registry_profiles.remove(pos);
+                    let _ = delete_secret(&removed.credential_target());
+                    let _ = save_profiles(&self.state.registry_profiles);
+                    self.state.push_notification(
+                        NotificationLevel::Info,
+                        "Registry deleted",
+                        format!(
+                            "Removed '{}' and cleared stored credentials.",
+                            removed.label
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn render_current_page(&mut self, ui: &mut egui::Ui) {
         match self.state.page {
-            Page::Dashboard => ui::dashboard::render_dashboard(ui, &self.state, &self.command_tx),
+            Page::Dashboard => {
+                ui::dashboard::render_dashboard(ui, &mut self.state, &self.command_tx)
+            }
             Page::Containers => {
                 ui::containers::render_containers(ui, &mut self.state, &self.command_tx)
             }
             Page::LocalImages => ui::images::render_images(ui, &mut self.state, &self.command_tx),
-            Page::CloudHub => ui::cloud_hub::render_cloud_hub(ui, &mut self.state),
-            Page::Volumes => ui::volumes::render_volumes(ui),
+            Page::Volumes => ui::volumes::render_volumes(ui, &mut self.state, &self.command_tx),
+            Page::Networks => ui::networks::render_networks(ui, &mut self.state, &self.command_tx),
+            Page::Compose => ui::compose::render_compose(ui, &mut self.state, &self.command_tx),
+            Page::Registries => ui::registries::render_registries(ui, &mut self.state),
+            Page::CloudHub => {
+                ui::cloud_hub::render_cloud_hub(ui, &mut self.state, &self.command_tx)
+            }
+            Page::ResourceMonitor => {
+                ui::resources::render_resources(ui, &self.state, &self.command_tx)
+            }
+            Page::Diagnostics => {
+                ui::diagnostics::render_diagnostics(ui, &mut self.state, &self.command_tx)
+            }
             Page::Settings => ui::settings::render_settings(ui, &mut self.state, &self.command_tx),
         }
     }

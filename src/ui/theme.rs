@@ -1,114 +1,222 @@
-//! Visual theme helpers.
+//! Design tokens and visual theme helpers for OxenDock.
 //!
-//! Applies a professional dark theme to the egui context. Light/System
-//! variants are supported for future settings-driven theming.
+//! Provides cohesive, restrained Dark and Light palettes for a native
+//! developer-grade desktop interface.
 
 use crate::state::settings::Theme;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Apply the selected theme to the egui context as default visuals.
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(0); // 0 = dark, 1 = light
+
+/// Design tokens for spacing and corner radii.
+pub const RADIUS_SM: f32 = 4.0;
+pub const RADIUS_MD: f32 = 6.0;
+pub const RADIUS_LG: f32 = 8.0;
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_SM: f32 = 8.0;
+pub const SPACE_MD: f32 = 12.0;
+pub const SPACE_LG: f32 = 16.0;
+
+fn is_light() -> bool {
+    ACTIVE_THEME.load(Ordering::Relaxed) == 1
+}
+
+/// Apply the selected theme to the egui context.
 pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
-    let mut visuals = match theme {
-        Theme::Dark => egui::Visuals::dark(),
-        Theme::Light => egui::Visuals::light(),
-        Theme::System => {
-            // egui has no native OS-theme detection; fall back to dark, which
-            // matches the product's primary target and keeps the footprint low.
-            egui::Visuals::dark()
-        }
+    let light = matches!(theme, Theme::Light);
+    ACTIVE_THEME.store(u8::from(light), Ordering::Relaxed);
+
+    let mut visuals = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
     };
 
-    // Refinements for a polished, consistent desktop look.
-    visuals.window_fill = egui::Color32::from_rgb(13, 16, 23);
-    visuals.panel_fill = egui::Color32::from_rgb(17, 21, 29);
-    visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(42, 49, 61));
-    visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(33, 36, 42);
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(43, 47, 54);
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(63, 70, 80);
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(75, 85, 98);
-    visuals.widgets.open.bg_fill = egui::Color32::from_rgb(55, 62, 70);
-    visuals.selection.bg_fill = egui::Color32::from_rgb(71, 99, 220);
-    visuals.faint_bg_color = egui::Color32::from_rgb(38, 42, 49);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(18, 20, 24);
-    visuals.code_bg_color = egui::Color32::from_rgb(33, 36, 42);
-    visuals.warn_fg_color = egui::Color32::from_rgb(230, 160, 60);
-    visuals.error_fg_color = egui::Color32::from_rgb(220, 70, 70);
+    if light {
+        visuals.window_fill = egui::Color32::from_rgb(245, 247, 250);
+        visuals.panel_fill = egui::Color32::from_rgb(240, 243, 247);
+        visuals.faint_bg_color = egui::Color32::from_rgb(233, 237, 243);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(255, 255, 255);
+        visuals.code_bg_color = egui::Color32::from_rgb(238, 241, 246);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, border_color());
+        visuals.widgets.noninteractive.bg_fill = surface_color();
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(232, 236, 242);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(220, 226, 235);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(206, 214, 227);
+        visuals.widgets.open.bg_fill = egui::Color32::from_rgb(224, 230, 239);
+        visuals.widgets.inactive.fg_stroke.color = text_color();
+        visuals.widgets.hovered.fg_stroke.color = text_color();
+        visuals.widgets.active.fg_stroke.color = text_color();
+        visuals.selection.bg_fill = accent_color().gamma_multiply(0.22);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, accent_color());
+    } else {
+        visuals.window_fill = egui::Color32::from_rgb(13, 17, 23);
+        visuals.panel_fill = egui::Color32::from_rgb(17, 22, 30);
+        visuals.faint_bg_color = egui::Color32::from_rgb(26, 32, 43);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(10, 13, 18);
+        visuals.code_bg_color = egui::Color32::from_rgb(18, 23, 31);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, border_color());
+        visuals.widgets.noninteractive.bg_fill = surface_color();
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(33, 40, 52);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(44, 53, 68);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(54, 65, 84);
+        visuals.widgets.open.bg_fill = egui::Color32::from_rgb(39, 47, 61);
+        visuals.widgets.inactive.fg_stroke.color = text_color();
+        visuals.widgets.hovered.fg_stroke.color = egui::Color32::WHITE;
+        visuals.widgets.active.fg_stroke.color = egui::Color32::WHITE;
+        visuals.selection.bg_fill = accent_color().gamma_multiply(0.32);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, accent_color());
+    }
 
-    visuals.widgets.noninteractive.rounding = egui::epaint::Rounding::same(6.0);
-    visuals.widgets.inactive.rounding = egui::epaint::Rounding::same(6.0);
-    visuals.widgets.active.rounding = egui::epaint::Rounding::same(6.0);
-    visuals.widgets.hovered.rounding = egui::epaint::Rounding::same(6.0);
+    visuals.warn_fg_color = warn_color();
+    visuals.error_fg_color = error_color();
+
+    let r = egui::epaint::Rounding::same(RADIUS_SM);
+    visuals.widgets.noninteractive.rounding = r;
+    visuals.widgets.inactive.rounding = r;
+    visuals.widgets.active.rounding = r;
+    visuals.widgets.hovered.rounding = r;
+    visuals.widgets.open.rounding = r;
 
     ctx.set_visuals(visuals);
 
-    // Consistent spacing and typography.
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(10.0, 7.0);
-    style.spacing.window_margin = egui::epaint::Margin::symmetric(12.0, 10.0);
-    style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.window_margin = egui::epaint::Margin::same(12.0);
+    style.spacing.button_padding = egui::vec2(10.0, 5.0);
+    style.spacing.interact_size = egui::vec2(32.0, 24.0);
     style
         .text_styles
         .get_mut(&egui::TextStyle::Body)
         .expect("body text style")
-        .size = 14.0;
+        .size = 13.0;
+    style
+        .text_styles
+        .get_mut(&egui::TextStyle::Button)
+        .expect("button text style")
+        .size = 12.5;
     style
         .text_styles
         .get_mut(&egui::TextStyle::Heading)
         .expect("heading text style")
-        .size = 24.0;
+        .size = 20.0;
     style
         .text_styles
         .get_mut(&egui::TextStyle::Small)
         .expect("small text style")
-        .size = 12.0;
+        .size = 11.5;
     style
         .text_styles
         .get_mut(&egui::TextStyle::Monospace)
         .expect("monospace text style")
-        .size = 12.0;
+        .size = 11.5;
     ctx.set_style(style);
 }
 
-/// Return the accent color used for selected navigation and primary actions.
+/// Primary restrained accent (slate-indigo).
 pub fn accent_color() -> egui::Color32 {
-    egui::Color32::from_rgb(99, 110, 250) // indigo
+    if is_light() {
+        egui::Color32::from_rgb(59, 91, 219)
+    } else {
+        egui::Color32::from_rgb(91, 124, 250)
+    }
 }
 
-/// Return the "success/green" color used for connected engine status.
+/// Semantic success / connected / running color.
 pub fn ok_color() -> egui::Color32 {
-    egui::Color32::from_rgb(90, 200, 120)
+    if is_light() {
+        egui::Color32::from_rgb(26, 127, 55)
+    } else {
+        egui::Color32::from_rgb(63, 185, 80)
+    }
 }
 
-/// Return the "warning/amber" color used for degraded or not-configured state.
+/// Semantic warning / connecting / paused color.
 pub fn warn_color() -> egui::Color32 {
-    egui::Color32::from_rgb(230, 160, 60)
+    if is_light() {
+        egui::Color32::from_rgb(154, 103, 0)
+    } else {
+        egui::Color32::from_rgb(210, 153, 34)
+    }
 }
 
-/// Return the "error/red" color used for disconnected state.
+/// Semantic error / offline / failed color.
 pub fn error_color() -> egui::Color32 {
-    egui::Color32::from_rgb(220, 70, 70)
+    if is_light() {
+        egui::Color32::from_rgb(207, 34, 46)
+    } else {
+        egui::Color32::from_rgb(248, 81, 73)
+    }
 }
 
-/// Return the muted foreground color used for secondary text.
+/// Semantic informational / neutral highlight color.
+pub fn info_color() -> egui::Color32 {
+    if is_light() {
+        egui::Color32::from_rgb(9, 105, 218)
+    } else {
+        egui::Color32::from_rgb(88, 166, 255)
+    }
+}
+
+/// Secondary / muted foreground text.
 pub fn muted_fg() -> egui::Color32 {
-    egui::Color32::from_rgb(150, 160, 175)
+    if is_light() {
+        egui::Color32::from_rgb(95, 107, 122)
+    } else {
+        egui::Color32::from_rgb(139, 148, 158)
+    }
 }
 
+/// Primary foreground text.
 pub fn text_color() -> egui::Color32 {
-    egui::Color32::from_rgb(232, 236, 244)
+    if is_light() {
+        egui::Color32::from_rgb(24, 30, 38)
+    } else {
+        egui::Color32::from_rgb(230, 237, 243)
+    }
 }
 
+/// Elevated card / table surface background.
 pub fn surface_color() -> egui::Color32 {
-    egui::Color32::from_rgb(24, 29, 39)
+    if is_light() {
+        egui::Color32::from_rgb(255, 255, 255)
+    } else {
+        egui::Color32::from_rgb(21, 27, 36)
+    }
 }
 
+/// Subtle hovered surface tint.
 pub fn surface_hover_color() -> egui::Color32 {
-    egui::Color32::from_rgb(29, 35, 47)
+    if is_light() {
+        egui::Color32::from_rgb(243, 246, 250)
+    } else {
+        egui::Color32::from_rgb(28, 35, 47)
+    }
 }
 
+/// Sidebar / recessed panel background.
 pub fn panel_color() -> egui::Color32 {
-    egui::Color32::from_rgb(17, 21, 29)
+    if is_light() {
+        egui::Color32::from_rgb(240, 243, 247)
+    } else {
+        egui::Color32::from_rgb(16, 21, 28)
+    }
 }
 
+/// Terminal / log recessed viewport background.
+pub fn console_bg_color() -> egui::Color32 {
+    if is_light() {
+        egui::Color32::from_rgb(20, 24, 31)
+    } else {
+        egui::Color32::from_rgb(10, 13, 18)
+    }
+}
+
+/// Hairline border color.
 pub fn border_color() -> egui::Color32 {
-    egui::Color32::from_rgb(43, 51, 65)
+    if is_light() {
+        egui::Color32::from_rgb(212, 219, 228)
+    } else {
+        egui::Color32::from_rgb(38, 47, 63)
+    }
 }
