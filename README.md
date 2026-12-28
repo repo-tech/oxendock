@@ -169,19 +169,26 @@ OxenDock keeps the egui render thread independent from engine operations:
 
 This architecture avoids UI freezing and keeps Docker API failures explicit.
 
-## Benchmarks
+## Performance and test snapshot
 
-Measured locally on the current Windows development environment:
+The following Windows x86-64 measurements are a development snapshot, not a
+before/after comparison. The earlier 5.13 MB / 14-test figures were not measured
+on the same source revision and are not comparable.
 
-| Metric | Current result | Measurement |
+| Metric | Measurement | Method and limitations |
 |---|---:|---|
-| Release executable | ~5.13 MB | Windows GNU x86-64 release binary |
-| Test suite | 14 tests | Architecture, state, and Docker probe tests |
-| Docker engine test | Graceful skip | When Docker Desktop is unavailable |
-| UI framework | egui 0.29 | Native GPU-backed desktop UI |
-| Docker client | Bollard 0.22 | Windows named pipe and HTTP/TCP support |
+| Release executable | 8,521,728 bytes (8.13 MiB) | Windows GNU x86-64 binary |
+| Workspace tests | 37 passed | `cargo test --workspace --all-targets` on Windows |
+| Startup to window | 1.27 s | Single process launch to a nonzero main-window handle |
+| Settled idle CPU | 0.56% | Six 5 s intervals after 30 s warm-up; one separate sample measured 18.71%, so this is not yet stable |
+| Working set / private bytes | 87.0 / 37.3 MiB | Point-in-time at the end of the repeated 30 s idle sample |
+| UI responsiveness / streaming memory | Not measured | No repeatable interaction or streaming workload benchmark yet |
 
-These are engineering baselines, not synthetic Docker workload benchmarks. Container operation latency depends on Docker Desktop, the local engine, disk speed, image size, and network speed.
+No prior CPU, memory, or startup baseline is available, and the idle CPU samples
+vary substantially, so these numbers do not demonstrate an improvement. See
+[the engineering checklist](docs/ENGINEERING_CHECKLIST.md) for remaining
+verification and release work. Container operation latency depends on Docker
+Desktop, the local engine, disk speed, image size, and network speed.
 
 ## Development
 

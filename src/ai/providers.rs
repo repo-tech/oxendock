@@ -26,6 +26,10 @@ fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))
 }
 
+fn with_gemini_api_key(req: reqwest::RequestBuilder, api_key: &str) -> reqwest::RequestBuilder {
+    req.header("x-goog-api-key", api_key)
+}
+
 /// Probe local Ollama (`http://127.0.0.1:11434/api/tags`) and return discovered model names.
 pub async fn detect_ollama_models(endpoint: &str) -> Result<Vec<String>, String> {
     let base = endpoint.trim().trim_end_matches('/');
@@ -102,8 +106,8 @@ pub async fn test_connection(profile: &AiProfile, api_key: Option<&str>) -> Resu
         }
         AiProviderKind::Gemini => {
             let key = api_key.ok_or("Google Gemini API key is required.")?;
-            let url = format!("{base}/models?key={key}");
-            let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+            let req = with_gemini_api_key(client.get(format!("{base}/models")), key);
+            let resp = req.send().await.map_err(|e| e.to_string())?;
             if resp.status().is_success() {
                 Ok("Connected to Google Gemini API.".into())
             } else {
@@ -398,12 +402,14 @@ where
         }
         AiProviderKind::Gemini => {
             let key = api_key.ok_or("Google Gemini API key is missing.")?;
-            let url = format!(
-                "{base}/models/{}:streamGenerateContent?alt=sse&key={key}",
-                profile.model
+            let req = with_gemini_api_key(
+                client.post(format!(
+                    "{base}/models/{}:streamGenerateContent?alt=sse",
+                    profile.model
+                )),
+                key,
             );
-            let resp = client
-                .post(&url)
+            let resp = req
                 .json(&json!({
                     "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                     "contents": [{"role": "user", "parts": [{"text": user_content}]}]
@@ -563,9 +569,11 @@ pub async fn send_chat(
         }
         AiProviderKind::Gemini => {
             let key = api_key.ok_or("Google Gemini API key is missing.")?;
-            let url = format!("{base}/models/{}:generateContent?key={key}", profile.model);
-            let resp = client
-                .post(&url)
+            let req = with_gemini_api_key(
+                client.post(format!("{base}/models/{}:generateContent", profile.model)),
+                key,
+            );
+            let resp = req
                 .json(&json!({
                     "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                     "contents": [{"role": "user", "parts": [{"text": user_content}]}]
@@ -624,4 +632,29 @@ pub fn extract_proposed_action(raw: &str) -> (String, Option<AiProposedAction>) 
         return (cleaned, parsed);
     }
     (raw.to_string(), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_gemini_api_key;
+
+    #[test]
+    fn gemini_api_key_is_not_in_the_request_url() {
+        let client = reqwest::Client::new();
+        let request = with_gemini_api_key(
+            client.get("https://example.invalid/v1beta/models"),
+            "test-api-key",
+        )
+        .build()
+        .unwrap();
+
+        assert!(!request.url().as_str().contains("test-api-key"));
+        assert_eq!(
+            request
+                .headers()
+                .get("x-goog-api-key")
+                .and_then(|value| value.to_str().ok()),
+            Some("test-api-key")
+        );
+    }
 }

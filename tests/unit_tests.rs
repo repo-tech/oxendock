@@ -335,6 +335,14 @@ fn dotenv_parser_and_ai_redaction_and_action_extraction() {
         "API_SECRET_KEY=[REDACTED]"
     );
     assert_eq!(
+        redact_sensitive_line("X-API-Key: bearer-secret"),
+        "X-API-Key=[REDACTED]"
+    );
+    assert_eq!(
+        redact_sensitive_line("Authorization: Bearer bearer-secret"),
+        "Authorization=[REDACTED]"
+    );
+    assert_eq!(
         redact_sensitive_line("NODE_ENV=production"),
         "NODE_ENV=production"
     );

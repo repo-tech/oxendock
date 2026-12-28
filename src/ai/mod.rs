@@ -1,8 +1,7 @@
 //! Oxen AI — built-in, optional AI workspace for Docker analysis and safe workflows.
 //!
-//! API keys are stored exclusively in the OS credential store (Windows Credential
-//! Manager via `src/cloud/authentication.rs`), never in plaintext JSON files and
-//! never logged.
+//! API keys are stored exclusively in the OS credential store via
+//! `src/cloud/authentication.rs`, never in plaintext JSON files and never logged.
 
 pub mod context;
 pub mod providers;
@@ -125,7 +124,7 @@ pub struct AiMessage {
     pub timestamp: String,
     pub token_info: Option<String>,
     pub proposed_action: Option<AiProposedAction>,
-    pub action_executed: bool,
+    pub action_submitted: bool,
 }
 
 pub fn ai_profiles_path() -> PathBuf {

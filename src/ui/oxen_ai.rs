@@ -197,8 +197,8 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
                                         .monospace()
                                         .color(theme::muted_fg()),
                                     );
-                                    if msg.action_executed {
-                                        status_badge(ui, "EXECUTED", theme::ok_color());
+                                    if msg.action_submitted {
+                                        status_badge(ui, "SUBMITTED", theme::muted_fg());
                                     } else if ui.small_button("Confirm & Execute").clicked() {
                                         action_to_execute = Some((idx, act.clone()));
                                     }
@@ -240,12 +240,32 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
         if state.ai_loading {
             status_badge(ui, "STREAMING", theme::accent_color());
             if ui.button("Cancel").clicked() {
-                let _ = command_tx.try_send(Command::CancelAiPrompt);
+                match command_tx.try_send(Command::CancelAiPrompt) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        state.push_notification(
+                            NotificationLevel::Warning,
+                            "Cancellation not queued",
+                            "The AI request is still running. Try cancelling again.",
+                        );
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        state.ai_loading = false;
+                        state.ai_streaming_buffer.clear();
+                        state.push_notification(
+                            NotificationLevel::Error,
+                            "AI request stopped",
+                            "The runtime command channel is closed; the request cannot continue.",
+                        );
+                    }
+                }
             }
         } else {
             if (ui.button("Send").clicked() || enter) && !state.ai_prompt_input.trim().is_empty() {
-                let prompt = std::mem::take(&mut state.ai_prompt_input);
-                dispatch_ai_prompt(state, &profile, prompt, command_tx);
+                let prompt = state.ai_prompt_input.clone();
+                if dispatch_ai_prompt(state, &profile, prompt, command_tx) {
+                    state.ai_prompt_input.clear();
+                }
             }
             if let Some(last) = state.ai_last_prompt.clone()
                 && ui.button("Retry").clicked()
@@ -266,32 +286,41 @@ fn dispatch_ai_prompt(
     profile: &AiProfile,
     prompt: String,
     command_tx: &Sender<Command>,
-) {
+) -> bool {
     let trimmed = prompt.trim().to_string();
     if trimmed.is_empty() {
-        return;
+        return false;
     }
-    state.ai_last_prompt = Some(trimmed.clone());
-    state.ai_messages.push(crate::ai::AiMessage {
-        role: AiRole::User,
-        content: trimmed.clone(),
-        timestamp: crate::state::app_state::current_clock_hms(),
-        token_info: None,
-        proposed_action: None,
-        action_executed: false,
-    });
-    state.ai_loading = true;
-    state.ai_streaming_buffer.clear();
     let docker_context = if state.ai_include_docker_context {
         Some(build_docker_context_summary(state))
     } else {
         None
     };
-    let _ = command_tx.try_send(Command::SendAiPrompt {
+    if let Err(error) = command_tx.try_send(Command::SendAiPrompt {
         profile: profile.clone(),
-        prompt: trimmed,
+        prompt: trimmed.clone(),
         docker_context,
+    }) {
+        state.push_notification(
+            NotificationLevel::Error,
+            "AI prompt not sent",
+            format!("The runtime could not queue the prompt: {error}"),
+        );
+        return false;
+    }
+
+    state.ai_last_prompt = Some(trimmed.clone());
+    state.ai_messages.push(crate::ai::AiMessage {
+        role: AiRole::User,
+        content: trimmed,
+        timestamp: crate::state::app_state::current_clock_hms(),
+        token_info: None,
+        proposed_action: None,
+        action_submitted: false,
     });
+    state.ai_loading = true;
+    state.ai_streaming_buffer.clear();
+    true
 }
 
 fn execute_proposed_ai_action(
@@ -302,22 +331,28 @@ fn execute_proposed_ai_action(
 ) {
     match act.kind.as_str() {
         "start_container" if !act.target.is_empty() => {
-            let _ = command_tx.try_send(Command::StartContainer(act.target.clone()));
-            if let Some(m) = state.ai_messages.get_mut(msg_idx) {
-                m.action_executed = true;
-            }
+            submit_ai_action(
+                state,
+                msg_idx,
+                command_tx,
+                Command::StartContainer(act.target.clone()),
+            );
         }
         "stop_container" if !act.target.is_empty() => {
-            let _ = command_tx.try_send(Command::StopContainer(act.target.clone(), 10));
-            if let Some(m) = state.ai_messages.get_mut(msg_idx) {
-                m.action_executed = true;
-            }
+            submit_ai_action(
+                state,
+                msg_idx,
+                command_tx,
+                Command::StopContainer(act.target.clone(), 10),
+            );
         }
         "restart_container" if !act.target.is_empty() => {
-            let _ = command_tx.try_send(Command::RestartContainer(act.target.clone(), 10));
-            if let Some(m) = state.ai_messages.get_mut(msg_idx) {
-                m.action_executed = true;
-            }
+            submit_ai_action(
+                state,
+                msg_idx,
+                command_tx,
+                Command::RestartContainer(act.target.clone(), 10),
+            );
         }
         "prune_containers" => {
             state.confirm_action = Some(ConfirmAction::PruneContainers);
@@ -337,20 +372,47 @@ fn execute_proposed_ai_action(
     }
 }
 
+fn submit_ai_action(
+    state: &mut AppState,
+    msg_idx: usize,
+    command_tx: &Sender<Command>,
+    command: Command,
+) {
+    match command_tx.try_send(command) {
+        Ok(()) => {
+            if let Some(message) = state.ai_messages.get_mut(msg_idx) {
+                message.action_submitted = true;
+            }
+        }
+        Err(error) => state.push_notification(
+            NotificationLevel::Error,
+            "Action not submitted",
+            format!("The runtime could not queue the action: {error}"),
+        ),
+    }
+}
+
 fn render_ai_setup_panel(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sender<Command>) {
     surface(ui, |ui| {
+        let (store_name, store_available) = credential_store_status();
+        let credential_store_message = if store_available {
+            format!(
+                "API keys are stored securely in {store_name} and never saved in plaintext JSON."
+            )
+        } else {
+            format!(
+                "{store_name} is unavailable. API key saving will fail until the OS credential service is available."
+            )
+        };
         ui.label(
             egui::RichText::new("Connect an AI Provider (Optional)")
                 .strong()
                 .size(14.5),
         );
         ui.label(
-            egui::RichText::new(format!(
-                "API keys are stored securely in {} and never saved in plaintext JSON.",
-                credential_store_status()
-            ))
-            .small()
-            .color(theme::muted_fg()),
+            egui::RichText::new(credential_store_message)
+                .small()
+                .color(theme::muted_fg()),
         );
         ui.add_space(8.0);
 
@@ -470,4 +532,104 @@ fn render_ai_setup_panel(ui: &mut egui::Ui, state: &mut AppState, command_tx: &S
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::AiMessage;
+    use crate::state::settings::Settings;
+
+    fn test_profile() -> AiProfile {
+        AiProfile {
+            id: "test-profile".into(),
+            label: "Test provider".into(),
+            kind: AiProviderKind::Ollama,
+            endpoint: AiProviderKind::Ollama.default_endpoint().into(),
+            model: "test-model".into(),
+            has_api_key: false,
+        }
+    }
+
+    #[test]
+    fn failed_prompt_submission_keeps_chat_idle_and_reports_error() {
+        let (command_tx, command_rx) = tokio::sync::mpsc::channel(1);
+        drop(command_rx);
+        let mut state = AppState::new(Settings::default());
+        let submitted = dispatch_ai_prompt(
+            &mut state,
+            &test_profile(),
+            "  inspect containers  ".into(),
+            &command_tx,
+        );
+
+        assert!(!submitted);
+        assert!(!state.ai_loading);
+        assert!(state.ai_messages.is_empty());
+        assert_eq!(
+            state
+                .notifications
+                .front()
+                .map(|notification| notification.title.as_str()),
+            Some("AI prompt not sent")
+        );
+    }
+
+    #[test]
+    fn proposed_action_is_only_marked_submitted_after_queue_accepts_it() {
+        let (command_tx, mut command_rx) = tokio::sync::mpsc::channel(1);
+        let mut state = AppState::new(Settings::default());
+        state.ai_messages.push(AiMessage {
+            role: AiRole::Assistant,
+            content: String::new(),
+            timestamp: String::new(),
+            token_info: None,
+            proposed_action: None,
+            action_submitted: false,
+        });
+
+        submit_ai_action(
+            &mut state,
+            0,
+            &command_tx,
+            Command::StartContainer("container-id".into()),
+        );
+
+        assert!(state.ai_messages[0].action_submitted);
+        assert!(matches!(
+            command_rx.try_recv(),
+            Ok(Command::StartContainer(id)) if id == "container-id"
+        ));
+    }
+
+    #[test]
+    fn failed_action_submission_does_not_claim_the_action_was_submitted() {
+        let (command_tx, command_rx) = tokio::sync::mpsc::channel(1);
+        drop(command_rx);
+        let mut state = AppState::new(Settings::default());
+        state.ai_messages.push(AiMessage {
+            role: AiRole::Assistant,
+            content: String::new(),
+            timestamp: String::new(),
+            token_info: None,
+            proposed_action: None,
+            action_submitted: false,
+        });
+
+        submit_ai_action(
+            &mut state,
+            0,
+            &command_tx,
+            Command::StartContainer("container-id".into()),
+        );
+
+        assert!(!state.ai_messages[0].action_submitted);
+        assert_eq!(
+            state
+                .notifications
+                .front()
+                .map(|notification| notification.title.as_str()),
+            Some("Action not submitted")
+        );
+    }
 }

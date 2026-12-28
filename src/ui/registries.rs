@@ -18,10 +18,11 @@ pub fn render_registries(ui: &mut egui::Ui, state: &mut AppState) {
     surface(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Credential Store:").small().strong());
+            let (store_name, available) = credential_store_status();
             status_badge(
                 ui,
-                credential_store_status(),
-                if cfg!(windows) {
+                store_name,
+                if available {
                     theme::ok_color()
                 } else {
                     theme::warn_color()

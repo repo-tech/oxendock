@@ -147,7 +147,13 @@ pub fn render_diagnostics(ui: &mut egui::Ui, state: &mut AppState, command_tx: &
                             "Not detected"
                         },
                     );
-                    kv_row(ui, "Credential Store", credential_store_status());
+                    let (store_name, store_available) = credential_store_status();
+                    let store_status = if store_available {
+                        format!("{store_name} (available)")
+                    } else {
+                        format!("{store_name} (unavailable)")
+                    };
+                    kv_row(ui, "Credential Store", &store_status);
                     kv_row(
                         ui,
                         "Settings File",
@@ -238,9 +244,14 @@ fn build_diagnostic_report(state: &AppState) -> String {
             "not detected"
         }
     ));
+    let (store_name, store_available) = credential_store_status();
     out.push_str(&format!(
-        "Credential Store: {}\n",
-        credential_store_status()
+        "Credential Store: {store_name} ({})\n",
+        if store_available {
+            "available"
+        } else {
+            "unavailable"
+        }
     ));
     out.push_str(&format!(
         "Inventory: {} containers, {} images, {} volumes, {} networks\n",

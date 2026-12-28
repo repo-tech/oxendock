@@ -29,7 +29,7 @@ Host metrics: sysinfo 0.33
 | Volume CRUD & mount cross-referencing | Implemented | `src/docker/volumes.rs` |
 | Network CRUD, IPAM, attach/detach | Implemented | `src/docker/networks.rs` |
 | Compose discovery & lifecycle | Implemented | `src/docker/compose.rs` |
-| Registry profiles & Windows Credential Manager | Implemented | `src/cloud/authentication.rs` |
+| Registry profiles & native credential stores (Windows/Linux/macOS) | Implemented | `src/cloud/authentication.rs` |
 | Cloud Hub Docker Hub search | Implemented | `src/cloud/{docker_hub,search}.rs` |
 | Oxen AI (Ollama, OpenAI, Anthropic, Gemini) | Implemented | `src/ai/{mod,context,providers}.rs`, `src/ui/oxen_ai.rs` |
 | Command Palette (`Ctrl+K`) & Vector Icons | Implemented | `src/ui/{command_palette,icons}.rs` |
@@ -134,8 +134,9 @@ and must not be represented as supported yet.
 
 ## Security Boundaries
 
-- Docker credentials are not persisted by OxenDock.
-- Registry authentication is not implemented.
+- Registry and AI credentials are stored in Windows Credential Manager, Linux
+  Secret Service, or macOS Keychain; profile metadata files contain no secrets.
+- Unsupported platforms do not fall back to plaintext credential persistence.
 - OCI archive extraction is not implemented.
 - Privileged container execution is not implemented.
 - No Docker-compatible HTTP server is exposed.

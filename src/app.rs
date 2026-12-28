@@ -604,7 +604,7 @@ impl OxenDockApp {
                                 timestamp: current_clock_hms(),
                                 token_info: reply.token_info,
                                 proposed_action: reply.proposed_action,
-                                action_executed: false,
+                                action_submitted: false,
                             });
                         }
                         Err(e) => {
