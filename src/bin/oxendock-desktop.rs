@@ -1,5 +1,7 @@
 //! OxenDock desktop entry point.
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use eframe::egui;
 use oxendock::app::OxenDockApp;
 use oxendock::constants;

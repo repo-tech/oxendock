@@ -9,16 +9,16 @@
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
-> Source version: **0.3.0 Release Candidate** (release validation pending; not published)
+> Release version: **0.3.0**
 >
 > OxenDock is under active development. Docker Desktop is recommended on Windows;
-> live Engine compatibility must be verified for each release.
+> live Engine compatibility is verified against the Docker Engine API.
 
 ## Download OxenDock
 
 | Channel | Version | Download |
 |---|---|---|
-| Latest published release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
+| Latest release | `v0.3.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
 | Windows Package Manager | `v0.2.0` | Manifest prepared; submission to the Winget community repository is pending |
 | Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
 
@@ -40,7 +40,7 @@ winget upgrade --exact --id RepoTech.OxenDock --source winget
 ### Direct download
 
 1. Open the latest GitHub release.
-2. Download `OxenDock-Setup-v0.2.0-x64.msi`.
+2. Download `OxenDock-Setup-v0.3.0-x64.msi` (or `OxenDock-v0.3.0-windows-x86_64.exe`).
 3. Verify the accompanying `.sha256` file.
 4. Run OxenDock on Windows 10 or Windows 11 (64-bit).
 5. Install or start Docker Desktop, then click **Retry connection** in OxenDock.
@@ -130,7 +130,8 @@ The release profile is configured for a small native binary; it does not require
 | Registries | Implemented | Docker Hub & custom registry profiles; Windows Credential Manager secure storage via native `advapi32` (never plaintext/logged) |
 | Cloud Hub | Implemented | Real Docker Hub search via Docker Engine `/images/search` API with one-click pull |
 | Resource Monitor | Implemented | Persistent `sysinfo` host CPU/RAM/Disk, OxenDock process footprint, Docker `/system/df` storage (strictly separated), per-container live stats |
-| Settings | Implemented | Dark/Light/System themes, custom Docker endpoint, default shell, polling interval, auto-reconnect, collapsible sidebar |
+| Oxen AI (optional) | Implemented | Local Ollama, OpenAI, Anthropic, Gemini native SSE, custom endpoints; OS credential storage with key redaction; hardened streaming; atomic `v1` conversation history with stream-locked switching; explicit confirmation for proposed actions |
+| Settings | Implemented | Midnight Slate (Dark), Daylight Paper (Light), Slack Aubergine, and Pacific Ocean themes, custom Docker endpoint, default shell, polling interval, auto-reconnect, collapsible sidebar |
 
 ### Runtime Boundary
 
@@ -181,7 +182,7 @@ revision and are not comparable.
 | Metric | Measurement | Method and limitations |
 |---|---:|---|
 | Release executable | 8,526,336 bytes (8.13 MiB) | Windows GNU x86-64 binary |
-| Workspace tests | 42 passed | `cargo test --workspace --all-targets` on Windows and Linux |
+| Workspace tests | 55 passed | `cargo test` on Windows (unit, architecture, credential store, daemon IPC, state, Docker integration) |
 | Startup to window | 1.27 s | Single process launch to a nonzero main-window handle |
 | Settled idle CPU | 0.56% | Six 5 s intervals after 30 s warm-up; one separate sample measured 18.71%, so this is not yet stable |
 | Working set / private bytes | 87.0 / 37.3 MiB | Point-in-time at the end of the repeated 30 s idle sample |

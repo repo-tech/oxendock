@@ -36,12 +36,12 @@
 
 ## [Unreleased]
 
-## [0.3.0] - Candidate (unpublished)
-
-Release validation is pending; no `v0.3.0` tag or GitHub release has been created.
+## [0.3.0] - 2026-12-30
 
 ### Added
-- Complete native UI/UX redesign with Dark and Light design tokens, reusable component kit (`components.rs`), collapsible grouped sidebar, overlap-free adaptive top bar, notifications popover, toast banners, and keyboard shortcuts (`Ctrl+1`..`Ctrl+9`, `Ctrl+,`, `Ctrl+R`)
+- Optional **Oxen AI** Docker-aware assistant supporting local Ollama, OpenAI, Anthropic, Gemini (native SSE with header auth), and custom OpenAI-compatible endpoints
+- Persistent schema-versioned (`v1`) atomic JSON conversation history (`src/ai/conversations.rs`) with create, rename, switch, clear, and delete controls guarded during active streaming
+- Complete native UI/UX redesign with 4 theme palettes (Midnight Slate, Daylight Paper, Slack Aubergine, Pacific Ocean), reusable component kit (`components.rs`), collapsible grouped sidebar, overlap-free adaptive top bar, notifications popover, toast banners, and keyboard shortcuts (`Ctrl+1`..`Ctrl+9`, `Ctrl+,`, `Ctrl+R`)
 - Operational Dashboard with 6 live metric cards, Docker Engine metadata (version, API, OS/arch, endpoint, ping latency), independent daemon status, separated Host vs. Docker `/system/df` storage, container activity list, and real-time Docker Engine event feed
 - Full container management: create modal, kill, rename, prune stopped, search, state filter chips, sorting, multi-select bulk actions, right-click context menus, confirmation dialogs, and 9-tab details panel (Overview, Live Logs, Inspect JSON, Interactive Docker Exec Terminal, Stats with sparklines, Environment with secret masking, Ports, Mounts, Networks)
 - Full image lifecycle: filter (All/Tagged/Untagged), real per-layer pull/push progress with cancellation, tag modal, push modal, prune untagged/unused, and 5-tab details panel (Overview, Tags, Layers/history, Config & Env, Container usage)
