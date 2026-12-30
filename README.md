@@ -4,7 +4,7 @@
 
 # OxenDock
 
-### Docker management. Reimagined in Rust.
+### Lightweight Open-Source Docker Desktop Alternative for Windows (Built in Pure Rust).
 
 A fast, native Docker management experience for Windows—built with **Rust · egui · Tokio · Bollard** (zero Electron, zero WebView2).
 
@@ -14,6 +14,7 @@ A fast, native Docker management experience for Windows—built with **Rust · e
 [![Version](https://img.shields.io/badge/version-0.3.2-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
 [![Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases)](https://github.com/repo-tech/oxendock/releases/latest)
+[![100% Rust](https://shields.io)](https://github.com/repo-tech/oxendock)
 
 [Download (.msi / .exe)](https://github.com/repo-tech/oxendock/releases/latest) ·
 [How It Compares](#how-oxendock-compares) ·
