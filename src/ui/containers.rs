@@ -1447,13 +1447,37 @@ fn render_create_container_modal(
                             });
                     });
 
-                    ui.collapsing("Advanced (Command Override)", |ui| {
+                    ui.label(egui::RichText::new("6. Command Override").small().strong());
+                    ui.label(
+                        egui::RichText::new(
+                            "Leave both fields empty to use the image's Entrypoint and Cmd.",
+                        )
+                        .small()
+                        .color(theme::muted_fg()),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("Command");
                         ui.add(
                             egui::TextEdit::singleline(&mut state.create_container_spec.command)
-                                .desired_width(420.0)
-                                .hint_text("optional command override"),
+                                .desired_width(220.0)
+                                .hint_text("optional Cmd override"),
+                        );
+                        ui.label("Arguments");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.create_container_spec.arguments)
+                                .desired_width(220.0)
+                                .hint_text("optional arguments"),
                         );
                     });
+
+                    if let Some(error) = &state.create_container_error {
+                        ui.add_space(5.0);
+                        ui.label(
+                            egui::RichText::new(error)
+                                .small()
+                                .color(theme::error_color()),
+                        );
+                    }
 
                     ui.add_space(6.0);
                     ui.checkbox(
@@ -1466,19 +1490,40 @@ fn render_create_container_modal(
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(
+                        .add_enabled(
+                            !state.create_container_busy,
                             egui::Button::new(
-                                egui::RichText::new("Create Container")
-                                    .color(egui::Color32::WHITE)
-                                    .strong(),
+                                egui::RichText::new(if state.create_container_busy {
+                                    "Inspecting image..."
+                                } else {
+                                    "Create Container"
+                                })
+                                .color(egui::Color32::WHITE)
+                                .strong(),
                             )
                             .fill(theme::accent_color()),
                         )
                         .clicked()
                     {
                         let spec = state.create_container_spec.clone();
-                        let _ = command_tx.try_send(Command::CreateContainer(spec));
-                        state.create_container_open = false;
+                        match spec.validate() {
+                            Ok(()) => match command_tx.try_send(Command::CreateContainer(spec)) {
+                                Ok(()) => {
+                                    state.create_container_busy = true;
+                                    state.create_container_error = None;
+                                }
+                                Err(error) => state.push_notification(
+                                    crate::state::app_state::NotificationLevel::Error,
+                                    "Container not created",
+                                    format!("The runtime could not queue the request: {error}"),
+                                ),
+                            },
+                            Err(error) => state.push_notification(
+                                crate::state::app_state::NotificationLevel::Error,
+                                "Container settings need attention",
+                                error,
+                            ),
+                        }
                     }
                     if ui.button("Cancel").clicked() {
                         state.create_container_open = false;
@@ -1488,6 +1533,7 @@ fn render_create_container_modal(
         });
     if !open {
         state.create_container_open = false;
+        state.create_container_error = None;
     }
 }
 

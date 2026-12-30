@@ -159,6 +159,7 @@ pub enum Event {
 
     // Containers
     ContainerList(Vec<bollard::models::ContainerSummary>),
+    CreateContainerFailed(String),
     ContainerInspect(Box<bollard::models::ContainerInspectResponse>),
     ContainerStats(ContainerStatsSnapshot),
     ContainerStarted(String),

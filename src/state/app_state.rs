@@ -534,6 +534,8 @@ pub struct AppState {
     pub rename_dialog_target: Option<(String, String)>,
     pub create_container_open: bool,
     pub create_container_spec: CreateContainerSpec,
+    pub create_container_busy: bool,
+    pub create_container_error: Option<String>,
     pub create_container_advanced: bool,
     pub create_port_host: String,
     pub create_port_container: String,
@@ -712,6 +714,8 @@ impl AppState {
             show_env_secrets: false,
             rename_dialog_target: None,
             create_container_open: false,
+            create_container_busy: false,
+            create_container_error: None,
             create_container_spec: CreateContainerSpec {
                 restart_policy: "no".into(),
                 auto_start: true,

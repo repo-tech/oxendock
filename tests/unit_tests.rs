@@ -10,7 +10,7 @@ use oxendock::docker::compose::discover_projects_from_containers;
 use oxendock::docker::connection::{ConnectionConfig, StructuredError, Transport};
 use oxendock::docker::containers::{
     ContainerSortKey, ContainerStateFilter, ContainerStatsSnapshot, CreateContainerSpec,
-    filter_and_sort_containers, split_command_args,
+    ImageCommandConfig, filter_and_sort_containers, split_command_args,
 };
 use oxendock::docker::exec::strip_ansi_codes;
 use oxendock::docker::images::{
@@ -76,6 +76,175 @@ fn container_create_spec_validation_and_command_splitting() {
     spec.ports = vec!["8080:80".into()];
     spec.env = vec!["MISSING_EQUALS".into()];
     assert!(spec.validate().is_err());
+}
+
+#[test]
+fn container_command_resolution_preserves_docker_image_defaults() {
+    let spec = CreateContainerSpec {
+        image: "example:latest".into(),
+        ..Default::default()
+    };
+    let config = ImageCommandConfig {
+        entrypoint: Some(vec!["/usr/local/bin/entrypoint".into()]),
+        cmd: Some(vec!["serve".into(), "--port=80".into()]),
+    };
+    let (_, body) = spec
+        .build_body_for_daemon_with_image_config("linux", &config)
+        .unwrap();
+    assert_eq!(body.entrypoint, None);
+    assert_eq!(body.cmd, None);
+
+    let entrypoint_only = ImageCommandConfig {
+        entrypoint: Some(vec!["/entrypoint".into()]),
+        cmd: None,
+    };
+    assert!(
+        spec.build_body_for_daemon_with_image_config("linux", &entrypoint_only)
+            .is_ok()
+    );
+
+    let cmd_only = ImageCommandConfig {
+        entrypoint: None,
+        cmd: Some(vec!["/bin/server".into()]),
+    };
+    assert!(
+        spec.build_body_for_daemon_with_image_config("linux", &cmd_only)
+            .is_ok()
+    );
+}
+
+#[test]
+fn container_command_override_and_arguments_use_cmd_without_replacing_entrypoint() {
+    let spec = CreateContainerSpec {
+        image: "example:latest".into(),
+        command: "python3".into(),
+        arguments: "-m http.server 8080".into(),
+        ..Default::default()
+    };
+    let config = ImageCommandConfig {
+        entrypoint: Some(vec!["/docker-entrypoint.sh".into()]),
+        cmd: Some(vec!["old-default".into()]),
+    };
+    let (_, body) = spec
+        .build_body_for_daemon_with_image_config("linux", &config)
+        .unwrap();
+    assert_eq!(body.entrypoint, None);
+    assert_eq!(
+        body.cmd,
+        Some(vec![
+            "python3".into(),
+            "-m".into(),
+            "http.server".into(),
+            "8080".into()
+        ])
+    );
+
+    let command_without_args = CreateContainerSpec {
+        command: "nginx -g 'daemon off;'".into(),
+        arguments: String::new(),
+        ..spec.clone()
+    };
+    let (_, body) = command_without_args
+        .build_body_for_daemon_with_image_config("linux", &config)
+        .unwrap();
+    assert_eq!(
+        body.cmd,
+        Some(vec!["nginx".into(), "-g".into(), "daemon off;".into()])
+    );
+}
+
+#[test]
+fn container_creation_rejects_missing_or_invalid_executables() {
+    let spec = CreateContainerSpec {
+        image: "empty:latest".into(),
+        ..Default::default()
+    };
+    let empty = ImageCommandConfig::default();
+    assert!(
+        spec.build_body_for_daemon_with_image_config("linux", &empty)
+            .unwrap_err()
+            .contains("no executable")
+    );
+
+    let invalid = ImageCommandConfig {
+        entrypoint: Some(vec!["".into()]),
+        cmd: Some(Vec::new()),
+    };
+    assert!(
+        spec.build_body_for_daemon_with_image_config("linux", &invalid)
+            .unwrap_err()
+            .contains("no executable")
+    );
+
+    let malformed = CreateContainerSpec {
+        command: "unterminated 'quote".into(),
+        ..spec
+    };
+    assert!(
+        malformed
+            .build_body_for_daemon_with_image_config("linux", &empty)
+            .unwrap_err()
+            .contains("unmatched quote")
+    );
+}
+
+#[tokio::test]
+async fn failed_docker_create_request_returns_the_engine_error() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        for (status, body) in [
+            (
+                "200 OK",
+                r#"{"Id":"sha256:test","Config":{"Entrypoint":["/bin/sh"],"Cmd":["-c","true"]}}"#,
+            ),
+            ("400 Bad Request", r#"{"message":"no command specified"}"#),
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            loop {
+                let read = stream.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+
+    let docker = bollard::Docker::connect_with_http(
+        &format!("http://{address}"),
+        5,
+        &bollard::ClientVersion {
+            major_version: 1,
+            minor_version: 41,
+        },
+    )
+    .unwrap();
+    let error = oxendock::docker::containers::create(
+        &docker,
+        &CreateContainerSpec {
+            image: "test:latest".into(),
+            auto_start: false,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("no command specified"), "{error}");
+    server.await.unwrap();
 }
 
 #[test]
@@ -353,6 +522,13 @@ fn dotenv_parser_and_ai_redaction_and_action_extraction() {
     let act = action.expect("proposed action should parse");
     assert_eq!(act.kind, "restart_container");
     assert_eq!(act.target, "web");
+
+    let invalid_kind = raw.replace("restart_container", "start_container|stop_container");
+    assert!(extract_proposed_action(&invalid_kind).1.is_none());
+    let invalid_target = raw.replace("\"target\":\"web\"", "\"target\":\"bad target\"");
+    assert!(extract_proposed_action(&invalid_target).1.is_none());
+    let extra_field = raw.replace("\"target\":\"web\"", "\"target\":\"web\",\"extra\":true");
+    assert!(extract_proposed_action(&extra_field).1.is_none());
 }
 
 #[test]
