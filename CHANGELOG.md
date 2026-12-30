@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.1] - 2026-12-30
+
+### Fixed
+- Suppressed Windows console popup windows when spawning `oxendockd.exe` (from both the desktop app and `oxendock daemon start` CLI) and `docker compose` subprocesses using `CREATE_NO_WINDOW` (`0x0800_0000`)
+
+### Documentation
+- Added [Rux Integration Specification](docs/rux-integration.md) defining the future runtime contract (design only; Rux is not implemented)
+- Added [Troubleshooting Guide](docs/troubleshooting.md) covering Windows console popups, rebuild file locks, Docker connectivity, `oxendockd`, AI history protection, and SmartScreen verification
+- Updated `README.md` for `v0.3.1` production release
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

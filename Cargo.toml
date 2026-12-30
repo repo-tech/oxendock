@@ -1,6 +1,6 @@
 [package]
 name = "oxendock"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 description = "A lightweight, native Rust desktop container manager for Docker Desktop on Windows."
 authors = ["Himanshu Gupta"]
