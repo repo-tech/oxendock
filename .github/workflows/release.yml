@@ -22,11 +22,20 @@ jobs:
           GIT_CONFIG_KEY_0: init.defaultObjectFormat
           GIT_CONFIG_VALUE_0: sha256
 
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+
       - name: Verify release tag and source version
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $raw = cargo metadata --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) {
+            throw "cargo metadata failed"
+          }
+          $metadata = $raw | ConvertFrom-Json
           $version = ($metadata.packages | Where-Object { $_.name -eq "oxendock" } | Select-Object -First 1).version
           if ($tag -ne "v$version") {
             throw "Release tag $tag does not match Cargo package version $version"
@@ -36,11 +45,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Release tag commit is not contained in origin/main"
           }
-
-      - name: Install Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
 
       - name: Cache Cargo
         uses: actions/cache@v3
