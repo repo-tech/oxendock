@@ -26,7 +26,8 @@ Built with **Rust · egui · Tokio · Bollard**
 [Report Bug](https://github.com/repo-tech/oxendock/issues)
 
 <br/>
-<img src="https://github.com/user-attachments/assets/b16c615b-b936-4bd7-b18e-6bc6cd2494d1" alt="OxenDock Demo" width="320" />
+
+<video src="https://github.com/user-attachments/assets/b16c615b-b936-4bd7-b18e-6bc6cd2494d1" width="300" autoplay loop muted playsinline></video>
 
 <img src="https://github.com/user-attachments/assets/fc5c164f-f493-48e8-9431-63fa8acd3896" alt="OxenDock Native Docker Management Dashboard" width="100%"/>
 
