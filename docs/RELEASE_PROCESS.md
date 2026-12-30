@@ -15,10 +15,12 @@ This document describes the repeatable release workflow for OxenDock. A release 
 7. Cargo test passes.
 8. Clippy passes.
 9. Windows release build succeeds.
-10. Documentation is synchronized.
-11. CHANGELOG is updated.
-12. No accidental secrets exist.
-13. No unresolved release-blocking issues exist.
+10. The full Docker integration suite passes against a reachable Docker Engine.
+11. Windows and Linux CI pass on the exact release commit.
+12. Documentation and CHANGELOG are synchronized.
+13. No accidental secrets exist.
+14. No unresolved release-blocking issues exist, including installer lifecycle
+    validation.
 
 ### Release Procedure
 
@@ -29,7 +31,11 @@ Update `CHANGELOG.md` with changes since the last release.
 Update `Cargo.toml` version and any application version constants.
 
 **Step 3: Run complete validation**
-Run `cargo fmt`, `cargo check`, `cargo test`, `cargo clippy`, and verify Windows build.
+Run `cargo fmt --all -- --check`, `cargo check --workspace`,
+`cargo test --workspace --all-targets`, and
+`cargo clippy --workspace --all-targets --all-features -- -D warnings`.
+Verify Windows release compilation and exercise the real Docker Engine integration
+tests; a skipped daemon test does not satisfy this gate.
 
 **Step 4: Commit release preparation**
 ```bash
@@ -53,7 +59,7 @@ git push origin v0.x.x
 
 **Step 8: Verify the tag exists remotely**
 ```bash
-git tag --list --v
+git ls-remote --tags origin "v0.x.x"
 ```
 
 **Step 9: Create the GitHub Release**
@@ -71,5 +77,8 @@ Tagged builds must publish:
 
 - `OxenDock-v<version>-windows-x86_64.exe`
 - `OxenDock-v<version>-windows-x86_64.exe.sha256`
+- `OxenDock-Setup-v<version>-x64.msi`
+- `OxenDock-Setup-v<version>-x64.msi.sha256`
 
-The checksum is generated from the actual release binary produced by the tag workflow.
+The checksums are generated from the actual artifacts produced by the tag
+workflow and must be checked against those files before publication.

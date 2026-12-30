@@ -24,7 +24,7 @@ use bollard::query_parameters::{
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 /// Try to send an event on the bounded event channel without deadlocking.
 fn emit(tx: &mpsc::Sender<Event>, event: Event) {
@@ -36,6 +36,57 @@ fn emit(tx: &mpsc::Sender<Event>, event: Event) {
 fn emit_error(tx: &mpsc::Sender<Event>, context: &str, raw: &str) {
     let structured = StructuredError::classify(context, raw);
     emit(tx, Event::StructuredError(structured));
+}
+
+async fn next_command_or_reap_ai(
+    command_rx: &mut mpsc::Receiver<Command>,
+    ai_task: &mut Option<JoinHandle<Result<crate::ai::providers::AiReply, String>>>,
+    event_tx: &mpsc::Sender<Event>,
+) -> Option<Command> {
+    loop {
+        let Some(task) = ai_task.as_mut() else {
+            return command_rx.recv().await;
+        };
+        let result = tokio::select! {
+            biased;
+            result = task => Some(result),
+            command = command_rx.recv() => return command,
+        };
+        if let Some(result) = result {
+            ai_task.take();
+            match result {
+                Ok(chat_result) => emit(event_tx, Event::AiChatResult(chat_result)),
+                Err(error) if error.is_cancelled() => {}
+                Err(error) => emit(
+                    event_tx,
+                    Event::AiChatResult(Err(format!("AI task failed: {error}"))),
+                ),
+            }
+        }
+    }
+}
+
+async fn stop_ai_prompt_task(
+    task: JoinHandle<Result<crate::ai::providers::AiReply, String>>,
+    event_tx: &mpsc::Sender<Event>,
+    notify_cancelled: bool,
+) {
+    task.abort();
+    match task.await {
+        Ok(chat_result) => emit(event_tx, Event::AiChatResult(chat_result)),
+        Err(error) if error.is_cancelled() => {
+            if notify_cancelled {
+                emit(
+                    event_tx,
+                    Event::AiChatResult(Err("Cancelled by user.".into())),
+                );
+            }
+        }
+        Err(error) => emit(
+            event_tx,
+            Event::AiChatResult(Err(format!("AI task failed: {error}"))),
+        ),
+    }
 }
 
 fn format_reclaimed(bytes: i64) -> String {
@@ -117,11 +168,17 @@ impl Runtime {
             let mut log_abort: Option<AbortHandle> = None;
             let mut transfer_abort: Option<AbortHandle> = None;
             let mut events_abort: Option<AbortHandle> = None;
-            let mut ai_abort: Option<AbortHandle> = None;
+            let mut ai_task: Option<JoinHandle<Result<crate::ai::providers::AiReply, String>>> =
+                None;
             let mut active_exec: Option<ActiveExec> = None;
             let monitor = Arc::new(Mutex::new(SystemMonitor::new()));
 
-            while let Some(cmd) = command_rx.recv().await {
+            loop {
+                let Some(cmd) =
+                    next_command_or_reap_ai(&mut command_rx, &mut ai_task, &event_tx).await
+                else {
+                    break;
+                };
                 match cmd {
                     Command::Shutdown => {
                         if let Some(h) = log_abort.take() {
@@ -133,8 +190,8 @@ impl Runtime {
                         if let Some(h) = events_abort.take() {
                             h.abort();
                         }
-                        if let Some(h) = ai_abort.take() {
-                            h.abort();
+                        if let Some(task) = ai_task.take() {
+                            stop_ai_prompt_task(task, &event_tx, false).await;
                         }
                         if let Some(ex) = active_exec.take() {
                             ex.abort.abort();
@@ -1555,12 +1612,8 @@ impl Runtime {
                         });
                     }
                     Command::CancelAiPrompt => {
-                        if let Some(h) = ai_abort.take() {
-                            h.abort();
-                            emit(
-                                &event_tx,
-                                Event::AiChatResult(Err("Cancelled by user.".into())),
-                            );
+                        if let Some(task) = ai_task.take() {
+                            stop_ai_prompt_task(task, &event_tx, true).await;
                         }
                     }
                     Command::SendAiPrompt {
@@ -1568,24 +1621,21 @@ impl Runtime {
                         prompt,
                         docker_context,
                     } => {
-                        if let Some(h) = ai_abort.take() {
-                            h.abort();
+                        if let Some(task) = ai_task.take() {
+                            stop_ai_prompt_task(task, &event_tx, false).await;
                         }
                         let tx = event_tx.clone();
-                        let handle = tokio::spawn(async move {
+                        ai_task = Some(tokio::spawn(async move {
                             let key = if profile.kind.requires_api_key() {
                                 match profile.read_api_key() {
                                     Ok(k) => Some(k),
-                                    Err(e) => {
-                                        emit(&tx, Event::AiChatResult(Err(e)));
-                                        return;
-                                    }
+                                    Err(e) => return Err(e),
                                 }
                             } else {
                                 None
                             };
                             let chunk_tx = tx.clone();
-                            let res = crate::ai::providers::send_chat_streaming(
+                            crate::ai::providers::send_chat_streaming(
                                 &profile,
                                 key.as_deref(),
                                 &prompt,
@@ -1594,12 +1644,13 @@ impl Runtime {
                                     emit(&chunk_tx, Event::AiChatChunk(chunk));
                                 },
                             )
-                            .await;
-                            emit(&tx, Event::AiChatResult(res));
-                        });
-                        ai_abort = Some(handle.abort_handle());
+                            .await
+                        }));
                     }
                 }
+            }
+            if let Some(task) = ai_task.take() {
+                stop_ai_prompt_task(task, &event_tx, false).await;
             }
         });
     }
@@ -1850,5 +1901,68 @@ fn install_docker_desktop(tx: &mpsc::Sender<Event>) {
 impl Default for Runtime {
     fn default() -> Self {
         panic!("Runtime::default is not supported; use Runtime::new()")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelling_active_ai_task_emits_one_cancelled_result() {
+        let (event_tx, mut event_rx) = mpsc::channel(2);
+        let task = tokio::spawn(std::future::pending::<
+            Result<crate::ai::providers::AiReply, String>,
+        >());
+
+        stop_ai_prompt_task(task, &event_tx, true).await;
+
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(Event::AiChatResult(Err(message))) if message == "Cancelled by user."
+        ));
+        assert!(event_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn finishing_ai_task_before_cancel_does_not_emit_a_false_cancellation() {
+        let (event_tx, mut event_rx) = mpsc::channel(2);
+        let task = tokio::spawn(async {
+            Err::<crate::ai::providers::AiReply, _>("request already completed".into())
+        });
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+
+        stop_ai_prompt_task(task, &event_tx, true).await;
+
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(Event::AiChatResult(Err(message))) if message == "request already completed"
+        ));
+        assert!(event_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn completed_ai_task_is_reaped_before_waiting_for_commands() {
+        let (command_tx, mut command_rx) = mpsc::channel(1);
+        let (event_tx, mut event_rx) = mpsc::channel(1);
+        let task = tokio::spawn(async {
+            Err::<crate::ai::providers::AiReply, _>("request completed".into())
+        });
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        let mut ai_task = Some(task);
+        command_tx.send(Command::Shutdown).await.unwrap();
+
+        let command = next_command_or_reap_ai(&mut command_rx, &mut ai_task, &event_tx).await;
+
+        assert!(matches!(command, Some(Command::Shutdown)));
+        assert!(ai_task.is_none());
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(Event::AiChatResult(Err(message))) if message == "request completed"
+        ));
     }
 }

@@ -598,14 +598,38 @@ impl OxenDockApp {
                     self.state.ai_streaming_buffer.clear();
                     match res {
                         Ok(reply) => {
+                            let (provider_kind, model) = self
+                                .state
+                                .active_ai_conversation_id
+                                .as_deref()
+                                .and_then(|id| {
+                                    self.state
+                                        .ai_conversations
+                                        .iter()
+                                        .find(|conversation| conversation.id == id)
+                                })
+                                .map(|conversation| {
+                                    (conversation.provider_kind, conversation.model.clone())
+                                })
+                                .unwrap_or((crate::ai::AiProviderKind::Ollama, String::new()));
                             self.state.ai_messages.push(crate::ai::AiMessage {
                                 role: crate::ai::AiRole::Assistant,
                                 content: reply.text,
                                 timestamp: current_clock_hms(),
+                                created_at_ms: crate::ai::unix_timestamp_ms(),
+                                provider_kind,
+                                model,
                                 token_info: reply.token_info,
                                 proposed_action: reply.proposed_action,
-                                action_executed: false,
+                                action_submitted: false,
                             });
+                            if let Err(error) = self.state.persist_active_ai_conversation() {
+                                self.state.push_notification(
+                                    NotificationLevel::Error,
+                                    "AI history not saved",
+                                    error,
+                                );
+                            }
                         }
                         Err(e) => {
                             self.state.ai_status_message = Some(e.clone());

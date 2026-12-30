@@ -335,6 +335,14 @@ fn dotenv_parser_and_ai_redaction_and_action_extraction() {
         "API_SECRET_KEY=[REDACTED]"
     );
     assert_eq!(
+        redact_sensitive_line("X-API-Key: bearer-secret"),
+        "X-API-Key=[REDACTED]"
+    );
+    assert_eq!(
+        redact_sensitive_line("Authorization: Bearer bearer-secret"),
+        "Authorization=[REDACTED]"
+    );
+    assert_eq!(
         redact_sensitive_line("NODE_ENV=production"),
         "NODE_ENV=production"
     );
@@ -355,36 +363,92 @@ fn ai_streaming_parsers_handle_all_four_providers_and_malformed_lines() {
     };
 
     // Ollama NDJSON
-    let (d, t) = parse_ollama_ndjson_line(r#"{"message":{"content":"hello "},"eval_count":42}"#);
+    let (d, t, done) =
+        parse_ollama_ndjson_line(r#"{"message":{"content":"hello "},"eval_count":42}"#).unwrap();
     assert_eq!(d.as_deref(), Some("hello "));
     assert_eq!(t.as_deref(), Some("42 output tokens"));
-    assert_eq!(parse_ollama_ndjson_line("not json"), (None, None));
-    assert_eq!(parse_ollama_ndjson_line("   "), (None, None));
+    assert!(!done);
+    assert!(parse_ollama_ndjson_line("not json").is_err());
+    assert_eq!(
+        parse_ollama_ndjson_line("   ").unwrap(),
+        (None, None, false)
+    );
+    assert_eq!(
+        parse_ollama_ndjson_line(r#"{"done":true,"eval_count":42}"#).unwrap(),
+        (None, Some("42 output tokens".into()), true)
+    );
+    assert!(
+        parse_ollama_ndjson_line(r#"{"error":"model unavailable"}"#)
+            .unwrap_err()
+            .contains("model unavailable")
+    );
+    assert!(parse_ollama_ndjson_line(r#"{"message":42}"#).is_err());
 
     // OpenAI SSE
     let (d, t, done) = parse_openai_sse_line(
         r#"data: {"choices":[{"delta":{"content":"world"}}],"usage":{"total_tokens":10}}"#,
-    );
+    )
+    .unwrap();
     assert_eq!(d.as_deref(), Some("world"));
     assert_eq!(t.as_deref(), Some("10 tokens"));
     assert!(!done);
-    assert_eq!(parse_openai_sse_line("data: [DONE]"), (None, None, true));
-    assert_eq!(parse_openai_sse_line("event: ping"), (None, None, false));
-    assert_eq!(parse_openai_sse_line("data: {broken"), (None, None, false));
+    assert_eq!(
+        parse_openai_sse_line("data: [DONE]").unwrap(),
+        (None, None, true)
+    );
+    assert_eq!(
+        parse_openai_sse_line("event: ping").unwrap(),
+        (None, None, false)
+    );
+    assert!(parse_openai_sse_line("data: {broken").is_err());
+    assert!(
+        parse_openai_sse_line(r#"data: {"error":{"message":"quota exceeded"}}"#)
+            .unwrap_err()
+            .contains("quota exceeded")
+    );
+    assert!(parse_openai_sse_line(r#"data: {"choices":"invalid"}"#).is_err());
+    assert!(
+        parse_openai_sse_line(
+            r#"data: {"choices":[{"delta":{"content":"streaming"}}],"usage":null}"#
+        )
+        .is_ok()
+    );
 
     // Anthropic SSE
-    let (d, t) = parse_anthropic_sse_line(
-        r#"data: {"delta":{"text":"claude "},"usage":{"output_tokens":7}}"#,
-    );
+    let (d, t, done) = parse_anthropic_sse_line(
+        r#"data: {"type":"content_block_delta","delta":{"text":"claude "},"usage":{"output_tokens":7}}"#,
+    )
+    .unwrap();
     assert_eq!(d.as_deref(), Some("claude "));
     assert_eq!(t.as_deref(), Some("7 output tokens"));
-    assert_eq!(parse_anthropic_sse_line("data: {bad"), (None, None));
+    assert!(!done);
+    assert_eq!(
+        parse_anthropic_sse_line(r#"data: {"type":"message_stop"}"#).unwrap(),
+        (None, None, true)
+    );
+    assert!(parse_anthropic_sse_line("data: {bad").is_err());
+    assert!(
+        parse_anthropic_sse_line(
+            r#"data: {"type":"error","error":{"message":"request overloaded"}}"#
+        )
+        .unwrap_err()
+        .contains("request overloaded")
+    );
+    assert!(parse_anthropic_sse_line(r#"data: {"type":"content_block_delta","delta":3}"#).is_err());
 
     // Gemini SSE
-    let (d, t) = parse_gemini_sse_line(
-        r#"data: {"candidates":[{"content":{"parts":[{"text":"gemini"}]}}],"usageMetadata":{"totalTokenCount":15}}"#,
-    );
+    let (d, t, done) = parse_gemini_sse_line(
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"gemini"}]},"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":15}}"#,
+    )
+    .unwrap();
     assert_eq!(d.as_deref(), Some("gemini"));
     assert_eq!(t.as_deref(), Some("15 tokens"));
-    assert_eq!(parse_gemini_sse_line("data: {bad"), (None, None));
+    assert!(done);
+    assert!(parse_gemini_sse_line("data: {bad").is_err());
+    assert!(
+        parse_gemini_sse_line(r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#)
+            .unwrap_err()
+            .contains("SAFETY")
+    );
+    assert!(parse_gemini_sse_line(r#"data: {"candidates":{}}"#).is_err());
 }

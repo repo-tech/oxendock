@@ -2,12 +2,13 @@
 
 ## System Purpose
 
-OxenDock is currently a native Windows desktop application that manages an existing
-Docker Engine through the Docker API. It is not a Docker Engine replacement and does
-not yet implement an independent container runtime.
+OxenDock is a native Rust desktop application that manages an existing Docker
+Engine through its API. It is not a Docker Engine replacement and does not
+implement an independent container runtime.
 
-Version: `0.1.0`
-Platform: Windows 10/11
+Source version: `0.3.0` (release candidate; not tagged or published)
+Release platform: Windows 10/11
+Linux/macOS status: release validation pending
 Desktop: egui 0.29 / eframe 0.29
 Runtime: Tokio 1
 Docker client: Bollard 0.22
@@ -29,7 +30,7 @@ Host metrics: sysinfo 0.33
 | Volume CRUD & mount cross-referencing | Implemented | `src/docker/volumes.rs` |
 | Network CRUD, IPAM, attach/detach | Implemented | `src/docker/networks.rs` |
 | Compose discovery & lifecycle | Implemented | `src/docker/compose.rs` |
-| Registry profiles & Windows Credential Manager | Implemented | `src/cloud/authentication.rs` |
+| Registry profiles & native credential stores (Windows/Linux/macOS) | Implemented | `src/cloud/authentication.rs` |
 | Cloud Hub Docker Hub search | Implemented | `src/cloud/{docker_hub,search}.rs` |
 | Oxen AI (Ollama, OpenAI, Anthropic, Gemini) | Implemented | `src/ai/{mod,context,providers}.rs`, `src/ui/oxen_ai.rs` |
 | Command Palette (`Ctrl+K`) & Vector Icons | Implemented | `src/ui/{command_palette,icons}.rs` |
@@ -78,14 +79,12 @@ does not meet the architecture of a container runtime.
 - `src/system/disk.rs`: real host disk information.
 - CPU and memory modules are declared but are not the dashboard's primary source.
 
-### Cloud and storage foundations
+### Cloud and storage
 
-- `src/cloud/`: placeholders or shell modules.
-- `src/docker/volumes.rs`: placeholder module.
-- `src/ui/cloud_hub.rs`: UI shell only.
-- `src/ui/volumes.rs`: UI shell only.
-
-These areas must not be presented as implemented engine functionality.
+- Docker Hub search uses Docker Engine's image-search API.
+- Volume CRUD and mount cross-referencing use the Docker Engine API.
+- Registry profiles use OS credential stores; they do not represent a private
+  registry proxy or an independent image-distribution service.
 
 ## Target Architecture
 
@@ -134,8 +133,9 @@ and must not be represented as supported yet.
 
 ## Security Boundaries
 
-- Docker credentials are not persisted by OxenDock.
-- Registry authentication is not implemented.
+- Registry and AI credentials are stored in Windows Credential Manager, Linux
+  Secret Service, or macOS Keychain; profile metadata files contain no secrets.
+- Unsupported platforms do not fall back to plaintext credential persistence.
 - OCI archive extraction is not implemented.
 - Privileged container execution is not implemented.
 - No Docker-compatible HTTP server is exposed.

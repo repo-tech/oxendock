@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/secure-ai-reliability]
   pull_request:
-    branches: [main]
+    branches: [main, feature/secure-ai-reliability]
 
 jobs:
   windows-build:
@@ -15,15 +15,21 @@ jobs:
 
     steps:
       - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: init.defaultObjectFormat
+          GIT_CONFIG_VALUE_0: sha256
+
+      - name: Verify triggering commit
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP "oxendock-main.zip"
-          Invoke-WebRequest "https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip" -OutFile $archive
-          $extract = Join-Path $env:RUNNER_TEMP "oxendock-main"
-          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-          Expand-Archive $archive -DestinationPath $extract -Force
-          $source = Join-Path $extract "oxendock-main"
-          Get-ChildItem -LiteralPath $source -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
+          $actual = git rev-parse HEAD
+          if ($actual -ne $env:GITHUB_SHA) {
+            throw "Checked out $actual, expected $env:GITHUB_SHA"
+          }
 
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -40,13 +46,13 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Cargo check
-        run: cargo check
+        run: cargo check --workspace
 
       - name: Run tests
-        run: cargo test --workspace -- --nocapture
+        run: cargo test --workspace --all-targets -- --nocapture
 
       - name: Run clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Build Windows release
         run: cargo build --release
@@ -63,18 +69,30 @@ jobs:
         shell: pwsh
         run: |
           $env:WIX = "${env:ProgramFiles(x86)}\WiX Toolset v3.14"
-          cargo wix --no-build --nocapture -o target\wix\OxenDock-0.2.0-windows-x64.msi
+          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object { $_.name -eq "oxendock" } | Select-Object -First 1).version
+          cargo wix --no-build --nocapture -o "target\wix\OxenDock-Setup-v$version-x64.msi"
 
   linux-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: init.defaultObjectFormat
+          GIT_CONFIG_VALUE_0: sha256
+
+      - name: Verify triggering commit
         shell: bash
         run: |
-          curl -L "https://github.com/repo-tech/oxendock/archive/refs/heads/main.tar.gz" -o "$RUNNER_TEMP/oxendock-main.tar.gz"
-          mkdir -p "$RUNNER_TEMP/oxendock-main"
-          tar -xzf "$RUNNER_TEMP/oxendock-main.tar.gz" -C "$RUNNER_TEMP/oxendock-main" --strip-components=1
-          cp -a "$RUNNER_TEMP/oxendock-main/." "$GITHUB_WORKSPACE/"
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$GITHUB_SHA" ]; then
+            echo "Checked out $actual, expected $GITHUB_SHA" >&2
+            exit 1
+          fi
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
@@ -84,7 +102,7 @@ jobs:
       - name: Cargo check
         run: cargo check --workspace
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --workspace --all-targets
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Build Linux release

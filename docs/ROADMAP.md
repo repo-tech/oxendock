@@ -1,68 +1,38 @@
 # OxenDock Roadmap
 
-## Phase 1 (Complete - Alpha)
-- GUI foundation and host system monitoring
-- Application lifecycle and settings persistence
-- Navigation and page structure
-- Conventional commits and release workflow
+## Current Source Target: 0.3.0 Release Candidate
 
-## Phase 2 (Complete) - Docker Engine Integration
-- Docker Desktop Windows named-pipe connection
-- Container list and lifecycle operations
-- Container inspect and logs
-- Image list and pull progress
-- Network list, connect, and disconnect
-- Connection and loading states
+The current source includes the native desktop client, Docker Engine API
+integration, container/image/volume/network workflows, Compose support, a local
+daemon IPC service, OS credential storage, and the Oxen AI workspace. The
+`0.3.0` source version is under release validation; it is not tagged or
+published. The latest published version remains `v0.2.0`.
 
-## Runtime Boundary
+## Release Validation
 
-Version 0.1.0 is a Docker Engine API client. It does not include `oxendockd`,
-OCI image execution, Linux kernel isolation, or a Docker-compatible API server.
-These become separate implementation milestones.
+- Verify Windows and Linux CI against the exact release commit.
+- Exercise the full Docker integration suite against a reachable Docker Engine.
+- Build and validate the Windows MSI, including upgrade and uninstall behavior.
+- Validate Linux/macOS compilation and packaging on native runners before
+  claiming those platforms as supported.
+- Create the `v0.3.0` tag only from `main` after all release gates pass.
 
-## Phase 1 (In Progress) - Daemon Foundation
+The current Windows host reports Docker CLI client API `1.57`, matching
+Bollard 0.22's default API version. The Docker daemon endpoint was unavailable
+during this validation, so this is not a live Engine compatibility result.
 
-- Independent `oxendockd` executable: implemented
-- Typed configuration and tracing: implemented
-- Versioned JSON protocol: implemented
-- Windows named-pipe IPC: implemented and locally tested
-- Unix socket IPC: implemented; Linux runner verification pending
-- CLI daemon start/status/stop/version/info: implemented
-- Desktop daemon polling and status: implemented
-- Original brand assets and window icon: implemented
-- Windows MSI source and CI packaging: workflow implemented; local MSI install validation blocked without elevation
+## Product Boundary
 
-Phase 1 is not ready for a release tag until MSI build/install/uninstall/upgrade evidence is available from a suitable Windows runner or local elevated environment.
+OxenDock is a management client for an existing Docker Engine. `oxendockd`
+provides a separate local IPC service; it is not an OCI runtime or Docker
+Engine replacement. A WSL2/native Linux runtime, OCI execution engine, and
+Docker-compatible API server remain future work.
 
-## Phase 0 (Complete) - Repository Audit
+## Later Milestones
 
-- Architecture and subsystem boundaries documented.
-- Verified Docker API-client status and known placeholders.
-- Baseline tests, formatting, clippy, and release build recorded.
+- Improve AI conversation durability and provider/platform validation.
+- Complete Linux and macOS package/install/upgrade workflows.
+- Continue UI accessibility and workflow audits.
+- Reassess stable `1.0.0` readiness after platform and runtime gates pass.
 
-## Next: Phase 1 - Daemon Foundation
-
-- Add a dedicated `oxendockd` binary and workspace crate.
-- Add configuration and structured logging.
-- Add named-pipe/Unix-socket health IPC.
-- Add desktop/CLI daemon connectivity tests.
-- Keep Docker Engine integration as an external backend.
-
-Acceptance: a client communicates with a real OxenDock daemon health service.
-
-## Phase 3 (Planned) - Image & Volume Management
-- Image listing and search
-- Volume management with safe deletion
-
-## Phase 4 (Planned) - Cloud Registry Integration
-- Docker Hub REST API search
-- Private registry authentication
-- Image pull/push with progress
-
-### Milestones
-- v0.1.0-alpha: Foundation release
-- v0.2.0-beta: Container engine integration
-- v0.3.0-rc: Image & volume management
-- v1.0.0: Stable release
-
-*Roadmap subject to change based on community feedback and development progress*
+*Roadmap subject to change based on community feedback and validation results.*

@@ -36,6 +36,10 @@
 
 ## [Unreleased]
 
+## [0.3.0] - Candidate (unpublished)
+
+Release validation is pending; no `v0.3.0` tag or GitHub release has been created.
+
 ### Added
 - Complete native UI/UX redesign with Dark and Light design tokens, reusable component kit (`components.rs`), collapsible grouped sidebar, overlap-free adaptive top bar, notifications popover, toast banners, and keyboard shortcuts (`Ctrl+1`..`Ctrl+9`, `Ctrl+,`, `Ctrl+R`)
 - Operational Dashboard with 6 live metric cards, Docker Engine metadata (version, API, OS/arch, endpoint, ping latency), independent daemon status, separated Host vs. Docker `/system/df` storage, container activity list, and real-time Docker Engine event feed
@@ -64,36 +68,17 @@
 - Fixed `StartDockerDesktop` spawning multiple conflicting executables simultaneously
 - Eliminated redundant topbar/sidebar branding and overlapping controls on narrow windows
 
-
-### Added
-- Independent `oxendockd` daemon executable
-- Versioned named-pipe and Unix socket IPC protocol
-- `oxendock daemon start/status/stop`, `version`, and `info` CLI commands
-- Desktop daemon connection polling and real daemon status cards
-- Original OxenDock SVG/PNG/ICO branding assets
-- Windows MSI source with shortcuts and stable upgrade identity
-- Windows and Linux CI jobs
-- Real Docker Engine connection and Windows named-pipe discovery
-- Docker container lifecycle, inspect, and log operations
-- Docker image listing and pull progress
-- Docker network listing, connect, and disconnect operations
-- Docker Desktop start and install actions
-- Docker integration tests with graceful daemon skipping
-
-### Changed
-- Updated the native egui theme and Docker status presentation
-- Updated the repository README and project documentation
-
-### Fixed
-- Replaced raw Docker transport errors with actionable UI states
-
-### Performance
 ### Security
+- API keys are redacted from provider HTTP and in-band error responses.
+
+### Tests
+- Added local mock-server coverage for transport failures, interrupted bodies,
+  malformed events, provider errors, missing completion markers, empty replies,
+  Gemini native SSE requests, and stream cancellation.
+
 ### Documentation
-- Added an accurate modern project README
-- Updated development and testing documentation
-- Refined CI checkout behavior for pushed commits
-- Added `docs/ARCHITECTURE.md` with verified runtime boundaries and the daemon backlog
+- Updated release metadata and corrected CI checkout to test the triggering commit.
+- Recorded the verified Docker API version comparison and the unavailable local daemon.
 
 ## [0.1.0] - 2026-12-27
 

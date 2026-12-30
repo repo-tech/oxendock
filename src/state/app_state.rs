@@ -4,7 +4,9 @@
 //! metrics, diagnostics, and UI interaction state. The UI renders exclusively
 //! from this state; background tasks produce typed events that update it.
 
-use crate::ai::{AiMessage, AiProfile, AiProviderKind, load_ai_profiles};
+use crate::ai::{
+    AiConversation, AiMessage, AiProfile, AiProviderKind, conversations, load_ai_profiles,
+};
 use crate::cloud::authentication::{RegistryProfile, load_profiles};
 use crate::cloud::search::RegistrySearchResult;
 use crate::constants;
@@ -616,6 +618,10 @@ pub struct AppState {
 
     // Oxen AI
     pub ai_profiles: Vec<AiProfile>,
+    pub ai_conversations: Vec<AiConversation>,
+    pub active_ai_conversation_id: Option<String>,
+    pub ai_conversation_rename_draft: String,
+    pub ai_conversation_storage_load_error: Option<String>,
     pub ai_messages: Vec<AiMessage>,
     pub ai_prompt_input: String,
     pub ai_loading: bool,
@@ -659,7 +665,22 @@ impl AppState {
         let sidebar_collapsed = settings.sidebar_collapsed;
         let registry_profiles = load_profiles();
         let ai_profiles = load_ai_profiles();
-        Self {
+        let (mut ai_conversations, ai_conversation_storage_load_error) =
+            match conversations::load(&conversations::conversations_path()) {
+                Ok(conversations) => (conversations, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+        ai_conversations.sort_by_key(|conversation| std::cmp::Reverse(conversation.updated_at_ms));
+        let active_conversation = ai_conversations.first();
+        let active_ai_conversation_id =
+            active_conversation.map(|conversation| conversation.id.clone());
+        let ai_messages = active_conversation
+            .map(|conversation| conversation.messages.clone())
+            .unwrap_or_default();
+        let ai_conversation_rename_draft = active_conversation
+            .map(|conversation| conversation.title.clone())
+            .unwrap_or_default();
+        let mut state = Self {
             page: Page::default(),
             settings,
             sidebar_collapsed,
@@ -772,7 +793,11 @@ impl AppState {
             command_palette_query: String::new(),
             global_search: String::new(),
             ai_profiles,
-            ai_messages: Vec::new(),
+            ai_conversations,
+            active_ai_conversation_id,
+            ai_conversation_rename_draft,
+            ai_conversation_storage_load_error,
+            ai_messages,
             ai_prompt_input: String::new(),
             ai_loading: false,
             ai_streaming_buffer: String::new(),
@@ -802,7 +827,124 @@ impl AppState {
             recent_errors: VecDeque::with_capacity(constants::MAX_NOTIFICATIONS),
             confirm_action: None,
             toast_message: None,
+        };
+        if let Some(error) = &state.ai_conversation_storage_load_error {
+            state.push_notification(
+                NotificationLevel::Error,
+                "AI conversation history unavailable",
+                error.clone(),
+            );
         }
+        state
+    }
+
+    pub fn create_ai_conversation(
+        &mut self,
+        kind: AiProviderKind,
+        model: &str,
+    ) -> Result<(), String> {
+        if self.ai_loading {
+            return Err("Finish or cancel the active stream before starting a new chat.".into());
+        }
+        let now = crate::ai::unix_timestamp_ms();
+        let conversation = AiConversation {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "New chat".into(),
+            created_at_ms: now,
+            updated_at_ms: now,
+            provider_kind: kind,
+            model: model.to_string(),
+            messages: Vec::new(),
+        };
+        self.active_ai_conversation_id = Some(conversation.id.clone());
+        self.ai_conversation_rename_draft = conversation.title.clone();
+        self.ai_messages.clear();
+        self.ai_conversations.insert(0, conversation);
+        self.persist_active_ai_conversation()
+    }
+
+    pub fn select_ai_conversation(&mut self, id: &str) -> Result<(), String> {
+        if self.ai_loading {
+            return Err("Finish or cancel the active stream before switching chats.".into());
+        }
+        self.persist_active_ai_conversation()?;
+        let conversation = self
+            .ai_conversations
+            .iter()
+            .find(|conversation| conversation.id == id)
+            .ok_or_else(|| "Selected AI conversation no longer exists.".to_string())?;
+        self.active_ai_conversation_id = Some(conversation.id.clone());
+        self.ai_conversation_rename_draft = conversation.title.clone();
+        self.ai_messages = conversation.messages.clone();
+        Ok(())
+    }
+
+    pub fn rename_active_ai_conversation(&mut self, title: &str) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("Conversation title cannot be empty.".into());
+        }
+        let id = self
+            .active_ai_conversation_id
+            .as_deref()
+            .ok_or_else(|| "There is no active conversation to rename.".to_string())?;
+        let conversation = self
+            .ai_conversations
+            .iter_mut()
+            .find(|conversation| conversation.id == id)
+            .ok_or_else(|| "Active AI conversation no longer exists.".to_string())?;
+        conversation.title = title.to_string();
+        self.ai_conversation_rename_draft = title.to_string();
+        self.persist_active_ai_conversation()
+    }
+
+    pub fn clear_active_ai_conversation(&mut self) -> Result<(), String> {
+        if self.ai_loading {
+            return Err("Finish or cancel the active stream before clearing this chat.".into());
+        }
+        self.ai_messages.clear();
+        self.persist_active_ai_conversation()
+    }
+
+    pub fn delete_active_ai_conversation(&mut self) -> Result<(), String> {
+        if self.ai_loading {
+            return Err("Finish or cancel the active stream before deleting this chat.".into());
+        }
+        let id = self
+            .active_ai_conversation_id
+            .take()
+            .ok_or_else(|| "There is no active conversation to delete.".to_string())?;
+        self.ai_conversations
+            .retain(|conversation| conversation.id != id);
+        self.ai_messages.clear();
+        if let Some(next) = self.ai_conversations.first() {
+            self.active_ai_conversation_id = Some(next.id.clone());
+            self.ai_conversation_rename_draft = next.title.clone();
+            self.ai_messages = next.messages.clone();
+        } else {
+            self.ai_conversation_rename_draft.clear();
+        }
+        self.persist_active_ai_conversation()
+    }
+
+    pub fn persist_active_ai_conversation(&mut self) -> Result<(), String> {
+        if let Some(error) = &self.ai_conversation_storage_load_error {
+            return Err(format!(
+                "Conversation history was not loaded, so it will not be overwritten: {error}"
+            ));
+        }
+        if let Some(id) = self.active_ai_conversation_id.as_deref()
+            && let Some(conversation) = self
+                .ai_conversations
+                .iter_mut()
+                .find(|conversation| conversation.id == id)
+        {
+            conversation.messages.clone_from(&self.ai_messages);
+            conversation.updated_at_ms = crate::ai::unix_timestamp_ms();
+        }
+        self.ai_conversations
+            .sort_by_key(|conversation| std::cmp::Reverse(conversation.updated_at_ms));
+        conversations::save(&conversations::conversations_path(), &self.ai_conversations)
     }
 
     pub fn set_page(&mut self, page: Page) {

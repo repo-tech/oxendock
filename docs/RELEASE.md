@@ -4,15 +4,17 @@
 
 ### CI Triggers
 
-- **`ci.yml`**: Triggers on push to `main` branch
+- **`ci.yml`**: Triggers on pushes to `main` and `feature/secure-ai-reliability`,
+  and pull requests targeting those branches
   - Checks formatting (`cargo fmt --all -- --check`)
-  - Compiles code (`cargo check`)
-  - Runs tests (`cargo test`)
-  - Runs clippy (`cargo clippy -- -D warnings`)
+  - Compiles the workspace (`cargo check --workspace`)
+  - Runs all workspace test targets (`cargo test --workspace --all-targets`)
+  - Runs strict Clippy (`cargo clippy --workspace --all-targets --all-features -- -D warnings`)
   - Builds release (`cargo build --release`)
 
-- **`release.yml`**: Triggers on valid version tags (`v*`)
-  - Verifies tag/version consistency
+- **`release.yml`**: Triggers on version tags (`v*`)
+  - Checks out the exact tag commit
+  - Verifies tag/version consistency and that the tagged commit is on `main`
   - Runs release quality gates
   - Builds Windows artifacts
   - Generates SHA-256 checksums
@@ -71,7 +73,7 @@ git push origin v0.x.x
 
 **Step 8: Verify tag exists remotely**
 ```bash
-git tag --list --v
+git ls-remote --tags origin "v0.x.x"
 ```
 
 **Step 9: Create GitHub Release**
@@ -92,39 +94,44 @@ git tag --list --v
 
 | Asset | Description |
 |-------|-------------|
-| `oxendock-v0.1.0-windows-x86_64.exe` | Release build binary |
-| `oxendock-v0.1.0-windows-x86_64.exe.sha256` | SHA-256 checksum |
+| `OxenDock-v<version>-windows-x86_64.exe` | Release build binary |
+| `OxenDock-v<version>-windows-x86_64.exe.sha256` | Binary SHA-256 checksum |
+| `OxenDock-Setup-v<version>-x64.msi` | Windows installer |
+| `OxenDock-Setup-v<version>-x64.msi.sha256` | Installer SHA-256 checksum |
 | `CHANGELOG.md` | Release notes |
 | `RELEASE_PROCESS.md` | Workflow documentation |
 
-### Known Limitations (Alpha - Phase 1)
+### Current Release Status
 
-- No Docker Engine integration (Phase 2 pending)
-- No container CRUD operations (Phase 2 pending)
-- No image management (Phase 3 pending)
-- No volume management (Phase 3 pending)
-- Windows only (Linux/macOS not built)
-- Early alpha status — not for production use
+- Source version `0.3.0` is a release candidate; it is not tagged or published.
+- Latest published version is `v0.2.0`.
+- A live Docker Engine test is required; integration tests explicitly skip when
+  no daemon is reachable.
+- Linux/macOS native package and installation validation remain pending.
+- Windows MSI install/upgrade/uninstall lifecycle validation remains pending.
 
 ### Versioning
 
 This project follows Semantic Versioning (MAJOR.MINOR.PATCH):
 
-- **0.1.0**: Alpha — Foundation release (current)
+- **0.1.0**: Alpha — Foundation release
 - **0.2.0**: Beta — Container engine integration
-- **0.3.0**: Release Candidate — Image & volume management
+- **0.3.0**: Release Candidate — current source target; release gates pending
 - **1.0.0**: Stable — Full feature set
 
 ### Version Consistency
 
-All these must match:
+At release time these must match:
 - `Cargo.toml` package version
 - `APP_VERSION` constant (from `env!("CARGO_PKG_VERSION")`)
 - `Cargo.lock` package version
-- Git tags (e.g., `v0.1.0`)
-- CHANGELOG.md first entry
-- README version references
+- Git tag (`v<version>`)
+- CHANGELOG.md release entry
+- README source version and published-release references
 
+Before publication, the source may carry the next candidate version while the
+latest published tag and installer manifest continue to refer to the previous
+release.
 ## Rollback Procedure
 
 If a release causes issues:

@@ -5,6 +5,7 @@
 //! Passwords and tokens are NEVER stored in JSON files and NEVER logged.
 //! On Windows, secrets are persisted exclusively in Windows Credential Manager
 //! via `advapi32.dll` (`CredWriteW` / `CredReadW` / `CredDeleteW`).
+//! Linux uses Secret Service and macOS uses Keychain Services via `keyring`.
 
 use bollard::auth::DockerCredentials;
 use serde::{Deserialize, Serialize};
@@ -88,14 +89,28 @@ pub fn build_credentials(profile: &RegistryProfile) -> Result<DockerCredentials,
 }
 
 /// Human-readable status of the platform credential store.
-pub fn credential_store_status() -> &'static str {
+pub fn credential_store_status() -> (&'static str, bool) {
     #[cfg(windows)]
     {
-        "Windows Credential Manager (native advapi32)"
+        ("Windows Credential Manager (native advapi32)", true)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
-        "Unavailable on this platform (in-memory session only)"
+        (
+            "Linux Secret Service (keyring)",
+            keyring::Entry::store_status().is_ok(),
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        (
+            "macOS Keychain (keyring)",
+            keyring::Entry::store_status().is_ok(),
+        )
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        ("Unavailable on this platform", false)
     }
 }
 
@@ -104,13 +119,17 @@ pub fn store_secret(target: &str, username: &str, secret: &str) -> Result<(), St
     {
         win_cred::write(target, username, secret)
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let _ = username;
+        keyring_entry(target)?
+            .set_password(secret)
+            .map_err(|e| format!("Failed to store credential securely: {e}"))
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (target, username, secret);
-        Err(
-            "OS credential storage is currently implemented only on Windows (Credential Manager)."
-                .into(),
-        )
+        Err("OS credential storage is unavailable on this platform.".into())
     }
 }
 
@@ -119,7 +138,16 @@ pub fn read_secret(target: &str) -> Result<String, String> {
     {
         win_cred::read(target)
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        keyring_entry(target)?.get_password().map_err(|e| match e {
+            keyring::Error::NoEntry => {
+                "No saved credential found in the OS credential store.".to_string()
+            }
+            other => format!("Failed to read credential from the OS credential store: {other}"),
+        })
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = target;
         Err("OS credential storage is unavailable on this platform.".into())
@@ -131,10 +159,19 @@ pub fn delete_secret(target: &str) -> Result<(), String> {
     {
         win_cred::delete(target)
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        match keyring_entry(target)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!(
+                "Failed to delete credential from the OS credential store: {e}"
+            )),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = target;
-        Ok(())
+        Err("OS credential storage is unavailable on this platform.".into())
     }
 }
 
@@ -143,11 +180,37 @@ pub fn has_secret(target: &str) -> bool {
     {
         win_cred::exists(target)
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        match keyring_entry(target) {
+            Ok(entry) => match entry.get_secret() {
+                Ok(mut secret) => {
+                    secret.fill(0);
+                    true
+                }
+                Err(keyring::Error::NoEntry) => false,
+                Err(error) => {
+                    tracing::warn!(%error, "Unable to check whether a credential is saved");
+                    false
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, "Unable to check whether a credential is saved");
+                false
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = target;
         false
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn keyring_entry(target: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("OxenDock", target)
+        .map_err(|e| format!("Failed to access the OS credential store: {e}"))
 }
 
 #[cfg(windows)]

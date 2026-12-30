@@ -3,21 +3,22 @@
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-0.2.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
 [![GitHub Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases&sort=semver)](https://github.com/repo-tech/oxendock/releases/latest)
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
-> Current version: **0.2.0 Alpha**
+> Source version: **0.3.0 Release Candidate** (release validation pending; not published)
 >
-> OxenDock is under active development. Docker Desktop is the recommended and currently tested engine provider.
+> OxenDock is under active development. Docker Desktop is recommended on Windows;
+> live Engine compatibility must be verified for each release.
 
 ## Download OxenDock
 
 | Channel | Version | Download |
 |---|---|---|
-| Latest release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
+| Latest published release | `v0.2.0` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
 | Windows Package Manager | `v0.2.0` | Manifest prepared; submission to the Winget community repository is pending |
 | Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
 
@@ -133,11 +134,11 @@ The release profile is configured for a small native binary; it does not require
 
 ### Runtime Boundary
 
-OxenDock 0.1.0 manages an existing Docker Engine through Bollard. It is not yet a
-replacement Docker Engine or an independent OCI runtime. A dedicated `oxendockd`
-daemon, WSL2 backend, Linux-native kernel runtime, OCI image engine, and
-Docker-compatible API server are future implementation phases documented in
-[ARCHITECTURE.md](docs/ARCHITECTURE.md).
+OxenDock 0.3.0 manages an existing Docker Engine through Bollard; it is not a
+replacement Docker Engine or an independent OCI runtime. The `oxendockd` process
+provides a separate local IPC service, not an OCI runtime. A WSL2 backend,
+Linux-native kernel runtime, OCI image engine, and Docker-compatible API server
+remain future work documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Project Structure
 
@@ -169,19 +170,28 @@ OxenDock keeps the egui render thread independent from engine operations:
 
 This architecture avoids UI freezing and keeps Docker API failures explicit.
 
-## Benchmarks
+## Performance and test snapshot
 
-Measured locally on the current Windows development environment:
+The following Windows x86-64 measurements are a development snapshot, not a
+before/after comparison. The executable size is from the latest build; the
+startup and resource samples predate the latest AI stream-parser changes.
+The earlier 5.13 MB / 14-test figures were not measured on the same source
+revision and are not comparable.
 
-| Metric | Current result | Measurement |
+| Metric | Measurement | Method and limitations |
 |---|---:|---|
-| Release executable | ~5.13 MB | Windows GNU x86-64 release binary |
-| Test suite | 14 tests | Architecture, state, and Docker probe tests |
-| Docker engine test | Graceful skip | When Docker Desktop is unavailable |
-| UI framework | egui 0.29 | Native GPU-backed desktop UI |
-| Docker client | Bollard 0.22 | Windows named pipe and HTTP/TCP support |
+| Release executable | 8,526,336 bytes (8.13 MiB) | Windows GNU x86-64 binary |
+| Workspace tests | 42 passed | `cargo test --workspace --all-targets` on Windows and Linux |
+| Startup to window | 1.27 s | Single process launch to a nonzero main-window handle |
+| Settled idle CPU | 0.56% | Six 5 s intervals after 30 s warm-up; one separate sample measured 18.71%, so this is not yet stable |
+| Working set / private bytes | 87.0 / 37.3 MiB | Point-in-time at the end of the repeated 30 s idle sample |
+| UI responsiveness / streaming memory | Not measured | No repeatable interaction or streaming workload benchmark yet |
 
-These are engineering baselines, not synthetic Docker workload benchmarks. Container operation latency depends on Docker Desktop, the local engine, disk speed, image size, and network speed.
+No prior CPU, memory, or startup baseline is available, and the idle CPU samples
+vary substantially, so these numbers do not demonstrate an improvement. See
+[the engineering checklist](docs/ENGINEERING_CHECKLIST.md) for remaining
+verification and release work. Container operation latency depends on Docker
+Desktop, the local engine, disk speed, image size, and network speed.
 
 ## Development
 

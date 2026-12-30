@@ -6,19 +6,30 @@ use crate::system::disk::format_bytes;
 
 /// Redact sensitive key-value pairs before sending context to an external AI provider.
 pub fn redact_sensitive_line(line: &str) -> String {
-    if let Some((k, _v)) = line.split_once('=') {
-        let kl = k.to_ascii_lowercase();
-        if kl.contains("secret")
-            || kl.contains("password")
-            || kl.contains("passwd")
-            || kl.contains("token")
-            || kl.contains("api_key")
-            || kl.contains("apikey")
-            || kl.contains("private_key")
-            || kl.contains("auth")
-            || kl.contains("credential")
-        {
-            return format!("{k}=[REDACTED]");
+    for (index, ch) in line.char_indices() {
+        if ch == '=' || ch == ':' {
+            let key = &line[..index];
+            let normalized_key: String = key
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric())
+                .collect();
+            if [
+                "secret",
+                "password",
+                "passwd",
+                "token",
+                "apikey",
+                "accesskey",
+                "privatekey",
+                "auth",
+                "credential",
+            ]
+            .iter()
+            .any(|marker| normalized_key.contains(marker))
+            {
+                return format!("{key}=[REDACTED]");
+            }
         }
     }
     line.to_string()
@@ -84,14 +95,22 @@ pub fn build_docker_context_summary(state: &AppState) -> String {
         let lines: Vec<_> = state.container_logs.iter().collect();
         let start = lines.len().saturating_sub(25);
         for entry in &lines[start..] {
-            out.push_str(&format!("  [{}] {}\n", entry.stream.label(), entry.message));
+            out.push_str(&format!(
+                "  [{}] {}\n",
+                entry.stream.label(),
+                redact_sensitive_line(&entry.message)
+            ));
         }
     }
 
     if !state.recent_errors.is_empty() {
         out.push_str("\nRecent OxenDock Errors:\n");
         for err in state.recent_errors.iter().take(5) {
-            out.push_str(&format!("- {}: {}\n", err.title, err.what_happened));
+            out.push_str(&format!(
+                "- {}: {}\n",
+                redact_sensitive_line(&err.title),
+                redact_sensitive_line(&err.what_happened)
+            ));
         }
     }
 

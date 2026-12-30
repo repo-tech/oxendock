@@ -1,6 +1,6 @@
 [package]
 name = "oxendock"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A lightweight, native Rust desktop container manager for Docker Desktop on Windows."
 authors = ["Himanshu Gupta"]
@@ -56,6 +56,9 @@ thiserror = "1.0"
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+keyring = { version = "4.2", default-features = false, features = ["v1"] }
 
 [dev-dependencies]
 
