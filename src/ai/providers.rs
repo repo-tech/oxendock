@@ -9,8 +9,8 @@ You are Oxen AI, an infrastructure and Docker assistant built into OxenDock.\n\
 Only state facts observed in the provided Docker context or standard Docker/Compose knowledge.\n\
 Never invent container IDs, logs, or metrics.\n\
 If you propose a safe container or prune action, include ONE optional block at the end:\n\
-[OXENDOCK_ACTION]{\"title\":\"...\",\"impact\":\"...\",\"api_operation\":\"...\",\"kind\":\"start_container|stop_container|restart_container|prune_containers|prune_images\",\"target\":\"container_name_or_empty\"}[/OXENDOCK_ACTION]\n\
-All proposed actions require explicit user confirmation before execution.";
+[OXENDOCK_ACTION]{\"title\":\"...\",\"impact\":\"...\",\"api_operation\":\"...\",\"kind\":\"one_exact_value\",\"target\":\"container_name_or_empty\"}[/OXENDOCK_ACTION]\n\
+The kind must be exactly one of: start_container, stop_container, restart_container, prune_containers, prune_images. Never combine values with separators. Use an empty target only for prune actions. All proposed actions require explicit user confirmation before execution.";
 
 #[derive(Debug, Clone)]
 pub struct AiReply {
@@ -865,7 +865,12 @@ pub fn extract_proposed_action(raw: &str) -> (String, Option<AiProposedAction>) 
         && let Some(e_rel) = raw[s_idx + start_tag.len()..].find(end_tag)
     {
         let json_str = raw[s_idx + start_tag.len()..s_idx + start_tag.len() + e_rel].trim();
-        let parsed = serde_json::from_str::<AiProposedAction>(json_str).ok();
+        let parsed = parse_proposed_action(json_str);
+        if parsed.is_none()
+            || raw[s_idx + start_tag.len() + e_rel + end_tag.len()..].contains(start_tag)
+        {
+            return (raw.to_string(), None);
+        }
         let mut cleaned = String::new();
         cleaned.push_str(raw[..s_idx].trim_end());
         let after = raw[s_idx + start_tag.len() + e_rel + end_tag.len()..].trim_start();
@@ -878,6 +883,19 @@ pub fn extract_proposed_action(raw: &str) -> (String, Option<AiProposedAction>) 
         return (cleaned, parsed);
     }
     (raw.to_string(), None)
+}
+
+fn parse_proposed_action(json: &str) -> Option<AiProposedAction> {
+    let value = serde_json::from_str::<serde_json::Value>(json).ok()?;
+    let object = value.as_object()?;
+    const REQUIRED_KEYS: [&str; 5] = ["title", "impact", "api_operation", "kind", "target"];
+    if object.len() != REQUIRED_KEYS.len()
+        || REQUIRED_KEYS.iter().any(|key| !object.contains_key(*key))
+    {
+        return None;
+    }
+    let action = serde_json::from_value::<AiProposedAction>(value).ok()?;
+    action.validate().ok().map(|()| action)
 }
 
 #[cfg(test)]

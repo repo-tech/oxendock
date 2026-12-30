@@ -377,6 +377,9 @@ impl OxenDockApp {
                     self.state.networks_loading = false;
                     self.state.compose_loading = false;
                     self.state.cloud_loading = false;
+                    if err.title == "Inspect image" {
+                        self.state.inspected_image = None;
+                    }
                     if err.title == "Docker Engine unavailable"
                         || err.title == "Endpoint unreachable"
                     {
@@ -386,6 +389,11 @@ impl OxenDockApp {
                 }
                 Event::OperationSucceeded { title, message } => {
                     self.state.set_operation_error(None);
+                    if title == "Container created" {
+                        self.state.create_container_busy = false;
+                        self.state.create_container_error = None;
+                        self.state.create_container_open = false;
+                    }
                     self.state
                         .push_notification(NotificationLevel::Success, title, message);
                 }
@@ -396,6 +404,15 @@ impl OxenDockApp {
                     self.state.containers_loading = false;
                     self.state.containers = containers;
                     self.state.last_sync_label = format!("Synced {}", current_clock_hms());
+                }
+                Event::CreateContainerFailed(message) => {
+                    self.state.create_container_busy = false;
+                    self.state.create_container_error = Some(message.clone());
+                    self.state.push_notification(
+                        NotificationLevel::Error,
+                        "Container not created",
+                        message,
+                    );
                 }
                 Event::ContainerInspect(details) => {
                     self.state.inspected_container = Some(*details);

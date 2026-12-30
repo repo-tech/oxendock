@@ -470,10 +470,37 @@ impl Runtime {
                             let os_type = daemon_os_type.clone();
                             tokio::spawn(async move {
                                 if let Err(e) = spec.validate_for_daemon(&os_type) {
-                                    emit_error(&tx, "Create container", &e);
+                                    emit(&tx, Event::CreateContainerFailed(e));
                                     return;
                                 }
-                                let (name, body) = spec.build_body_for_daemon(&os_type);
+                                let image_inspect = match service.client().inspect_image(
+                                    spec.image.trim(),
+                                    None::<bollard::query_parameters::InspectImageOptions>,
+                                ).await {
+                                    Ok(inspect) => inspect,
+                                    Err(error) => {
+                                        emit(&tx, Event::CreateContainerFailed(format!(
+                                            "Could not inspect image '{}': {error}", spec.image.trim()
+                                        )));
+                                        return;
+                                    }
+                                };
+                                let image_config = image_inspect.config.map(|config| {
+                                    containers::ImageCommandConfig {
+                                        entrypoint: config.entrypoint,
+                                        cmd: config.cmd,
+                                    }
+                                }).unwrap_or_default();
+                                let (name, body) = match spec.build_body_for_daemon_with_image_config(
+                                    &os_type,
+                                    &image_config,
+                                ) {
+                                    Ok(body) => body,
+                                    Err(error) => {
+                                        emit(&tx, Event::CreateContainerFailed(error));
+                                        return;
+                                    }
+                                };
                                 let mut builder =
                                     bollard::query_parameters::CreateContainerOptionsBuilder::default();
                                 if let Some(ref n) = name {
@@ -526,11 +553,19 @@ impl Runtime {
                                             emit(&tx, Event::ContainerList(list));
                                         }
                                     }
-                                    Err(e) => emit_error(&tx, "Create container", &e.to_string()),
+                                    Err(e) => emit(
+                                        &tx,
+                                        Event::CreateContainerFailed(format!(
+                                            "Docker rejected container creation: {e}"
+                                        )),
+                                    ),
                                 }
                             });
                         } else {
-                            emit_error(&event_tx, "Create container", "Docker is not connected");
+                            emit(
+                                &event_tx,
+                                Event::CreateContainerFailed("Docker is not connected".into()),
+                            );
                         }
                     }
                     Command::StartContainer(id) => {

@@ -129,7 +129,10 @@ pub fn compute_cpu_percent(stats: &ContainerStatsResponse) -> Option<f64> {
 pub struct CreateContainerSpec {
     pub name: String,
     pub image: String,
+    /// Optional Docker `Cmd` override. The image's Entrypoint remains in effect.
     pub command: String,
+    /// Optional arguments included after `command` in the Docker `Cmd` override.
+    pub arguments: String,
     pub ports: Vec<String>,  // e.g. "8080:80" or "8080:80/tcp"
     pub env: Vec<String>,    // e.g. "KEY=VALUE"
     pub mounts: Vec<String>, // e.g. "volume_name:/data" or "C:\\src:/app"
@@ -172,14 +175,23 @@ impl CreateContainerSpec {
         Ok(())
     }
 
-    pub fn build_body(&self) -> (Option<String>, ContainerCreateBody) {
+    pub fn build_body(&self) -> Result<(Option<String>, ContainerCreateBody), String> {
         self.build_body_for_daemon("linux")
     }
 
     pub fn build_body_for_daemon(
         &self,
         daemon_os_type: &str,
-    ) -> (Option<String>, ContainerCreateBody) {
+    ) -> Result<(Option<String>, ContainerCreateBody), String> {
+        self.build_body_for_daemon_with_image_config(daemon_os_type, &ImageCommandConfig::default())
+    }
+
+    pub fn build_body_for_daemon_with_image_config(
+        &self,
+        daemon_os_type: &str,
+        image_config: &ImageCommandConfig,
+    ) -> Result<(Option<String>, ContainerCreateBody), String> {
+        let resolved_command = self.resolve_command(image_config)?;
         let name = {
             let n = self.name.trim();
             if n.is_empty() {
@@ -227,15 +239,6 @@ impl CreateContainerSpec {
             .map(|m| resolve_mount_spec(m, daemon_os_type).unwrap_or_else(|_| m.to_string()))
             .collect();
 
-        let cmd = {
-            let c = self.command.trim();
-            if c.is_empty() {
-                None
-            } else {
-                Some(split_command_args(c))
-            }
-        };
-
         let restart_policy = match self.restart_policy.trim() {
             "always" => Some(RestartPolicy {
                 name: Some(RestartPolicyNameEnum::ALWAYS),
@@ -279,7 +282,8 @@ impl CreateContainerSpec {
 
         let body = ContainerCreateBody {
             image: Some(self.image.trim().to_string()),
-            cmd,
+            entrypoint: resolved_command.entrypoint,
+            cmd: resolved_command.cmd,
             env: if env.is_empty() { None } else { Some(env) },
             exposed_ports: if exposed_ports.is_empty() {
                 None
@@ -290,8 +294,84 @@ impl CreateContainerSpec {
             ..Default::default()
         };
 
-        (name, body)
+        Ok((name, body))
     }
+
+    /// Validate that Docker has an executable while leaving image defaults to Docker.
+    /// Explicit command/argument fields override only `Cmd`; image Entrypoint is preserved.
+    pub fn resolve_command(
+        &self,
+        image_config: &ImageCommandConfig,
+    ) -> Result<ResolvedContainerCommand, String> {
+        let command = parse_command_field(&self.command, "Command")?;
+        let arguments = parse_command_field(&self.arguments, "Arguments")?;
+        let override_cmd = match (command, arguments) {
+            (Some(mut command), Some(arguments)) => {
+                command.extend(arguments);
+                Some(command)
+            }
+            (Some(command), None) => Some(command),
+            (None, Some(arguments)) => Some(arguments),
+            (None, None) => None,
+        };
+
+        let has_entrypoint = image_config
+            .entrypoint
+            .as_deref()
+            .is_some_and(has_executable);
+        let effective_cmd = override_cmd.as_ref().or(image_config.cmd.as_ref());
+        let has_cmd = effective_cmd.is_some_and(|cmd| has_executable(cmd));
+        if !has_entrypoint && !has_cmd {
+            return Err(format!(
+                "Image '{}' has no executable in its Entrypoint or Cmd. Enter a Command (and optional Arguments) to create a container.",
+                self.image.trim()
+            ));
+        }
+
+        // None is intentional: Docker then applies the image's Entrypoint and Cmd.
+        Ok(ResolvedContainerCommand {
+            entrypoint: None,
+            cmd: override_cmd,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedContainerCommand {
+    pub entrypoint: Option<Vec<String>>,
+    pub cmd: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImageCommandConfig {
+    pub entrypoint: Option<Vec<String>>,
+    pub cmd: Option<Vec<String>>,
+}
+
+fn has_executable(values: &[String]) -> bool {
+    values.first().is_some_and(|value| !value.trim().is_empty())
+}
+
+fn parse_command_field(value: &str, label: &str) -> Result<Option<Vec<String>>, String> {
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut quote = None;
+    for ch in value.chars() {
+        match (quote, ch) {
+            (Some(active), current) if active == current => quote = None,
+            (None, '\'' | '"') => quote = Some(ch),
+            _ => {}
+        }
+    }
+    if quote.is_some() {
+        return Err(format!("{label} contains an unmatched quote."));
+    }
+    let values = split_command_args(value);
+    if values.is_empty() || values[0].trim().is_empty() {
+        return Err(format!("{label} must begin with an executable."));
+    }
+    Ok(Some(values))
 }
 
 /// Parse and validate a bind mount or named-volume string (`source:destination[:mode]`),
@@ -569,7 +649,21 @@ pub async fn list_all(client: &Docker) -> Result<Vec<ContainerSummary>, String> 
 
 pub async fn create(client: &Docker, spec: &CreateContainerSpec) -> Result<String, String> {
     spec.validate()?;
-    let (name, body) = spec.build_body();
+    let image_inspect = client
+        .inspect_image(
+            spec.image.trim(),
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+        .map_err(|error| format!("Could not inspect image '{}': {error}", spec.image.trim()))?;
+    let image_config = image_inspect
+        .config
+        .map(|config| ImageCommandConfig {
+            entrypoint: config.entrypoint,
+            cmd: config.cmd,
+        })
+        .unwrap_or_default();
+    let (name, body) = spec.build_body_for_daemon_with_image_config("linux", &image_config)?;
     let mut builder = CreateContainerOptionsBuilder::default();
     if let Some(ref n) = name {
         builder = builder.name(n);

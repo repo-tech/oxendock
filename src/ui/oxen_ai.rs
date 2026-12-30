@@ -464,6 +464,10 @@ fn execute_proposed_ai_action(
     act: &AiProposedAction,
     command_tx: &Sender<Command>,
 ) {
+    if let Err(error) = act.validate() {
+        state.push_notification(NotificationLevel::Warning, "Invalid AI action", error);
+        return;
+    }
     match act.kind.as_str() {
         "start_container" if !act.target.is_empty() => {
             submit_ai_action(
@@ -500,8 +504,11 @@ fn execute_proposed_ai_action(
         _ => {
             state.push_notification(
                 NotificationLevel::Warning,
-                "Unsupported action",
-                format!("Action '{}' requires manual review.", act.kind),
+                "Invalid AI action",
+                format!(
+                    "The action kind '{}' is invalid. Ask Oxen AI to propose one supported action at a time.",
+                    act.kind
+                ),
             );
         }
     }

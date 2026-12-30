@@ -118,6 +118,39 @@ pub struct AiProposedAction {
     pub target: String, // container id/name if applicable
 }
 
+impl AiProposedAction {
+    pub fn validate(&self) -> Result<(), String> {
+        let kind = self.kind.as_str();
+        let target_valid = match kind {
+            "prune_containers" | "prune_images" => self.target.is_empty(),
+            "start_container" | "stop_container" | "restart_container" => {
+                !self.target.is_empty()
+                    && self.target.len() <= 256
+                    && self
+                        .target
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+            }
+            _ => false,
+        };
+        if !target_valid {
+            return Err(format!("Invalid parameters for AI action '{kind}'."));
+        }
+        let fields_valid = [&self.title, &self.impact, &self.api_operation]
+            .into_iter()
+            .all(|field| {
+                let trimmed = field.trim();
+                !trimmed.is_empty()
+                    && trimmed.len() <= 512
+                    && !trimmed.chars().any(|ch| matches!(ch, '\n' | '\r'))
+            });
+        if !fields_valid {
+            return Err("AI action title, impact, and API operation must be non-empty single-line text (512 characters max).".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AiMessage {
     pub role: AiRole,
