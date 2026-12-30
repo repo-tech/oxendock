@@ -561,17 +561,3 @@ OxenDock is licensed under the [MIT License](LICENSE).
 Copyright © 2026 [Himanshu Gupta](https://github.com/repo-tech).
 
 ---
-
-<div align="center">
-
-<img src="assets/oxendock-logo.png" alt="OxenDock" width="72"/>
-
-### Built in Rust. Designed for developers.
-
-**OxenDock — Docker management, without the browser.**
-
-[GitHub](https://github.com/repo-tech/oxendock) ·
-[Releases](https://github.com/repo-tech/oxendock/releases) ·
-[Issues](https://github.com/repo-tech/oxendock/issues)
-
-</div>
