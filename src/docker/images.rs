@@ -2,7 +2,7 @@
 
 use bollard::Docker;
 use bollard::models::{
-    ImageHistoryResponseItem, ImageInspect, ImageSearchResponseItem, ImageSummary,
+    CreateImageInfo, ImageHistoryResponseItem, ImageInspect, ImageSearchResponseItem, ImageSummary,
 };
 use bollard::query_parameters::{
     ListImagesOptionsBuilder, PruneImagesOptionsBuilder, RemoveImageOptionsBuilder,
@@ -56,8 +56,10 @@ impl ImageLayerProgress {
 /// Aggregate real progress for an active image pull or push operation.
 #[derive(Debug, Clone, Default)]
 pub struct ImageTransferState {
+    pub transfer_id: String,
     pub reference: String,
     pub operation: String, // "Pull" or "Push"
+    pub registry_id: Option<String>,
     pub active: bool,
     pub layers: HashMap<String, ImageLayerProgress>,
     pub layer_order: Vec<String>,
@@ -68,13 +70,28 @@ pub struct ImageTransferState {
 impl ImageTransferState {
     pub fn new(reference: String, operation: &str) -> Self {
         Self {
+            transfer_id: String::new(),
             reference,
             operation: operation.into(),
+            registry_id: None,
             active: true,
             layers: HashMap::new(),
             layer_order: Vec::new(),
             last_status: format!("{operation} starting..."),
             error: None,
+        }
+    }
+
+    pub fn new_with_registry(
+        transfer_id: String,
+        reference: String,
+        operation: &str,
+        registry_id: Option<String>,
+    ) -> Self {
+        Self {
+            transfer_id,
+            registry_id,
+            ..Self::new(reference, operation)
         }
     }
 
@@ -92,6 +109,10 @@ impl ImageTransferState {
             }
             self.layers.insert(layer.id.clone(), layer);
         }
+    }
+
+    pub fn matches_transfer(&self, transfer_id: &str) -> bool {
+        self.transfer_id == transfer_id
     }
 
     /// Returns total bytes downloaded / total known bytes ONLY if at least one layer reported totals.
@@ -114,6 +135,17 @@ impl ImageTransferState {
             None
         }
     }
+}
+
+/// Docker reports some image pull failures as successful JSON stream records with `errorDetail`.
+/// Bollard deserializes those records, so callers must check this field as well as stream errors.
+pub fn pull_stream_error(info: &CreateImageInfo) -> Option<String> {
+    info.error_detail
+        .as_ref()
+        .and_then(|detail| detail.message.as_deref())
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .map(str::to_owned)
 }
 
 pub fn split_repo_tag(repo_tag: &str) -> (&str, &str) {

@@ -166,7 +166,7 @@ impl Runtime {
             let mut daemon_os_type = String::from("linux");
             let mut compose_env = compose::ComposeEnvironment::default();
             let mut log_abort: Option<AbortHandle> = None;
-            let mut transfer_abort: Option<AbortHandle> = None;
+            let mut transfer_cancel: Option<tokio::sync::oneshot::Sender<()>> = None;
             let mut events_abort: Option<AbortHandle> = None;
             let mut ai_task: Option<JoinHandle<Result<crate::ai::providers::AiReply, String>>> =
                 None;
@@ -184,8 +184,8 @@ impl Runtime {
                         if let Some(h) = log_abort.take() {
                             h.abort();
                         }
-                        if let Some(h) = transfer_abort.take() {
-                            h.abort();
+                        if let Some(cancel) = transfer_cancel.take() {
+                            let _ = cancel.send(());
                         }
                         if let Some(h) = events_abort.take() {
                             h.abort();
@@ -908,10 +908,26 @@ impl Runtime {
                     Command::InspectImage(image_ref) => {
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
+                            let reference = image_ref.clone();
                             tokio::spawn(async move {
                                 match images::inspect(service.client(), &image_ref).await {
-                                    Ok(insp) => emit(&tx, Event::ImageInspect(Box::new(insp))),
-                                    Err(e) => emit_error(&tx, "Inspect image", &e),
+                                    Ok(insp) => emit(
+                                        &tx,
+                                        Event::ImageInspect {
+                                            reference,
+                                            inspect: Box::new(insp),
+                                        },
+                                    ),
+                                    Err(e) => {
+                                        emit_error(&tx, "Inspect image", &e);
+                                        emit(
+                                            &tx,
+                                            Event::ImageInspectFailed {
+                                                reference,
+                                                error: e,
+                                            },
+                                        );
+                                    }
                                 }
                             });
                         }
@@ -919,10 +935,20 @@ impl Runtime {
                     Command::FetchImageHistory(image_ref) => {
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
+                            let reference = image_ref.clone();
                             tokio::spawn(async move {
                                 match images::history(service.client(), &image_ref).await {
-                                    Ok(hist) => emit(&tx, Event::ImageHistory(hist)),
-                                    Err(e) => emit_error(&tx, "Image history", &e),
+                                    Ok(history) => emit(
+                                        &tx,
+                                        Event::ImageHistory { reference, history },
+                                    ),
+                                    Err(error) => {
+                                        emit_error(&tx, "Image history", &error);
+                                        emit(
+                                            &tx,
+                                            Event::ImageHistoryFailed { reference, error },
+                                        );
+                                    }
                                 }
                             });
                         }
@@ -1007,16 +1033,8 @@ impl Runtime {
                         }
                     }
                     Command::CancelImageTransfer => {
-                        if let Some(h) = transfer_abort.take() {
-                            h.abort();
-                            emit(
-                                &event_tx,
-                                Event::ImageTransferFinished {
-                                    reference: String::new(),
-                                    operation: "Transfer".into(),
-                                    error: Some("Cancelled by user.".into()),
-                                },
-                            );
+                        if let Some(cancel) = transfer_cancel.take() {
+                            let _ = cancel.send(());
                         }
                     }
                     Command::PullImage {
@@ -1024,8 +1042,8 @@ impl Runtime {
                         tag,
                         registry_id,
                     } => {
-                        if let Some(h) = transfer_abort.take() {
-                            h.abort();
+                        if let Some(cancel) = transfer_cancel.take() {
+                            let _ = cancel.send(());
                         }
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
@@ -1035,6 +1053,7 @@ impl Runtime {
                                 tag.trim().to_string()
                             };
                             let reference = format!("{}:{eff_tag}", repository.trim());
+                            let transfer_id = uuid::Uuid::new_v4().to_string();
                             let creds = match registry_id.as_deref().filter(|s| !s.is_empty()) {
                                 Some(reg_id) => {
                                     let profiles = load_profiles();
@@ -1052,11 +1071,14 @@ impl Runtime {
                             emit(
                                 &tx,
                                 Event::ImageTransferStarted {
+                                    transfer_id: transfer_id.clone(),
                                     reference: reference.clone(),
                                     operation: "Pull".into(),
+                                    registry_id: registry_id.clone(),
                                 },
                             );
-                            let handle = tokio::spawn(async move {
+                            let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
+                            tokio::spawn(async move {
                                 let options = CreateImageOptionsBuilder::default()
                                     .from_image(repository.trim())
                                     .tag(&eff_tag)
@@ -1064,9 +1086,22 @@ impl Runtime {
                                 let mut stream =
                                     service.client().create_image(Some(options), None, creds);
                                 let mut error_out: Option<String> = None;
-                                while let Some(item) = stream.next().await {
+                                loop {
+                                    let item = tokio::select! {
+                                        biased;
+                                        _ = &mut cancel_rx => {
+                                            error_out = Some("Cancelled by user.".into());
+                                            break;
+                                        }
+                                        item = stream.next() => item,
+                                    };
+                                    let Some(item) = item else { break; };
                                     match item {
                                         Ok(info) => {
+                                            if let Some(error) = images::pull_stream_error(&info) {
+                                                error_out = Some(error);
+                                                break;
+                                            }
                                             let layer = ImageLayerProgress {
                                                 id: info.id.unwrap_or_default(),
                                                 status: info.status.unwrap_or_default(),
@@ -1081,7 +1116,12 @@ impl Runtime {
                                                     .and_then(|d| d.total)
                                                     .map(|v| v.max(0) as u64),
                                             };
-                                            emit(&tx, Event::ImageLayerProgress(layer));
+                                            emit(&tx, Event::ImageLayerProgress {
+                                                transfer_id: transfer_id.clone(),
+                                                reference: reference.clone(),
+                                                operation: "Pull".into(),
+                                                layer,
+                                            });
                                         }
                                         Err(e) => {
                                             error_out = Some(e.to_string());
@@ -1089,14 +1129,12 @@ impl Runtime {
                                         }
                                     }
                                 }
-                                emit(
-                                    &tx,
-                                    Event::ImageTransferFinished {
+                                let _ = tx.send(Event::ImageTransferFinished {
+                                        transfer_id,
                                         reference: reference.clone(),
                                         operation: "Pull".into(),
                                         error: error_out.clone(),
-                                    },
-                                );
+                                    }).await;
                                 if let Some(err) = error_out {
                                     emit_error(&tx, &format!("Pull {reference}"), &err);
                                 } else {
@@ -1122,7 +1160,7 @@ impl Runtime {
                                     }
                                 }
                             });
-                            transfer_abort = Some(handle.abort_handle());
+                            transfer_cancel = Some(cancel_tx);
                         } else {
                             emit_error(&event_tx, "Pull image", "Docker is not connected");
                         }
@@ -1131,11 +1169,12 @@ impl Runtime {
                         reference,
                         registry_id,
                     } => {
-                        if let Some(h) = transfer_abort.take() {
-                            h.abort();
+                        if let Some(cancel) = transfer_cancel.take() {
+                            let _ = cancel.send(());
                         }
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
+                            let transfer_id = uuid::Uuid::new_v4().to_string();
                             let creds = match registry_id.as_deref().filter(|s| !s.is_empty()) {
                                 Some(reg_id) => {
                                     let profiles = load_profiles();
@@ -1152,23 +1191,34 @@ impl Runtime {
                             emit(
                                 &tx,
                                 Event::ImageTransferStarted {
+                                    transfer_id: transfer_id.clone(),
                                     reference: reference.clone(),
                                     operation: "Push".into(),
+                                    registry_id: registry_id.clone(),
                                 },
                             );
-                            let handle = tokio::spawn(async move {
+                            let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
+                            tokio::spawn(async move {
                                 let (repo, tag) = crate::docker::images::split_repo_tag(&reference);
                                 let options = PushImageOptionsBuilder::default().tag(tag).build();
                                 let mut stream =
                                     service.client().push_image(repo, Some(options), creds);
                                 let mut error_out: Option<String> = None;
-                                while let Some(item) = stream.next().await {
+                                loop {
+                                    let item = tokio::select! {
+                                        biased;
+                                        _ = &mut cancel_rx => {
+                                            error_out = Some("Cancelled by user.".into());
+                                            break;
+                                        }
+                                        item = stream.next() => item,
+                                    };
+                                    let Some(item) = item else { break; };
                                     match item {
                                         Ok(info) => {
-                                            if let Some(err) = info
-                                                .error_detail
-                                                .as_ref()
-                                                .and_then(|d| d.message.clone())
+                                            if let Some(err) = info.error_detail.as_ref()
+                                                .and_then(|detail| detail.message.clone())
+                                                .filter(|message| !message.trim().is_empty())
                                             {
                                                 error_out = Some(err);
                                                 break;
@@ -1187,7 +1237,12 @@ impl Runtime {
                                                     .and_then(|d| d.total)
                                                     .map(|v| v.max(0) as u64),
                                             };
-                                            emit(&tx, Event::ImageLayerProgress(layer));
+                                            emit(&tx, Event::ImageLayerProgress {
+                                                transfer_id: transfer_id.clone(),
+                                                reference: reference.clone(),
+                                                operation: "Push".into(),
+                                                layer,
+                                            });
                                         }
                                         Err(e) => {
                                             error_out = Some(e.to_string());
@@ -1195,14 +1250,12 @@ impl Runtime {
                                         }
                                     }
                                 }
-                                emit(
-                                    &tx,
-                                    Event::ImageTransferFinished {
+                                let _ = tx.send(Event::ImageTransferFinished {
+                                        transfer_id,
                                         reference: reference.clone(),
                                         operation: "Push".into(),
                                         error: error_out.clone(),
-                                    },
-                                );
+                                    }).await;
                                 if let Some(err) = error_out {
                                     emit_error(&tx, &format!("Push {reference}"), &err);
                                 } else {
@@ -1215,7 +1268,7 @@ impl Runtime {
                                     );
                                 }
                             });
-                            transfer_abort = Some(handle.abort_handle());
+                            transfer_cancel = Some(cancel_tx);
                         } else {
                             emit_error(&event_tx, "Push image", "Docker is not connected");
                         }

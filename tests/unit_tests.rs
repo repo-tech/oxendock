@@ -54,6 +54,14 @@ fn structured_error_classification_provides_actionable_guidance() {
     let perm = StructuredError::classify("Connect", "Access is denied.");
     assert_eq!(perm.title, "Permission denied");
     assert!(!perm.retryable);
+
+    let storage = StructuredError::classify(
+        "Pull ai/smollm2:latest",
+        "failed to unpack image on snapshotter overlayfs: mismatched image rootfs and manifest layers",
+    );
+    assert_eq!(storage.title, "Docker image storage failure");
+    assert!(storage.raw_detail.contains("mismatched image rootfs"));
+    assert!(storage.suggested_action.contains("Avoid pruning"));
 }
 
 #[test]
@@ -321,7 +329,15 @@ fn image_helpers_handle_ports_and_untagged_images() {
 
 #[test]
 fn image_transfer_never_fabricates_progress() {
-    let mut state = ImageTransferState::new("alpine:latest".into(), "Pull");
+    let mut state = ImageTransferState::new_with_registry(
+        "transfer-a".into(),
+        "alpine:latest".into(),
+        "Pull",
+        Some("hub-profile".into()),
+    );
+    assert!(state.matches_transfer("transfer-a"));
+    assert!(!state.matches_transfer("transfer-b"));
+    assert_eq!(state.registry_id.as_deref(), Some("hub-profile"));
     assert_eq!(state.aggregate_real_bytes(), None);
 
     state.update_layer(ImageLayerProgress {
@@ -339,6 +355,143 @@ fn image_transfer_never_fabricates_progress() {
         total: Some(200),
     });
     assert_eq!(state.aggregate_real_bytes(), Some((50, 200)));
+}
+
+#[test]
+fn docker_pull_stream_error_detail_is_not_mistaken_for_success() {
+    let info: bollard::models::CreateImageInfo = serde_json::from_str(
+        r#"{"status":"Downloading","error":"pull failed","errorDetail":{"message":"failed to unpack image on snapshotter overlayfs: mismatched image rootfs and manifest layers"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        oxendock::docker::images::pull_stream_error(&info).as_deref(),
+        Some(
+            "failed to unpack image on snapshotter overlayfs: mismatched image rootfs and manifest layers"
+        )
+    );
+
+    let progress: bollard::models::CreateImageInfo =
+        serde_json::from_str(r#"{"status":"Pulling fs layer"}"#).unwrap();
+    assert_eq!(oxendock::docker::images::pull_stream_error(&progress), None);
+}
+
+#[tokio::test]
+async fn interrupted_docker_pull_stream_surfaces_transport_error() {
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        loop {
+            let read = stream.read(&mut chunk).await.unwrap();
+            if read == 0 {
+                return;
+            }
+            request.extend_from_slice(&chunk[..read]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let body = "{\"status\":\"Downloading\"}\n";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{body}"
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+    });
+
+    let docker = bollard::Docker::connect_with_http(
+        &format!("http://{address}"),
+        5,
+        &bollard::ClientVersion {
+            major_version: 1,
+            minor_version: 41,
+        },
+    )
+    .unwrap();
+    let options = bollard::query_parameters::CreateImageOptionsBuilder::default()
+        .from_image("example")
+        .tag("latest")
+        .build();
+    let mut stream = docker.create_image(Some(options), None, None);
+    let mut saw_transport_error = false;
+    while let Some(item) = stream.next().await {
+        if item.is_err() {
+            saw_transport_error = true;
+            break;
+        }
+    }
+    assert!(saw_transport_error);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn image_inspect_configuration_and_api_error_are_preserved() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn mock_response(status: &str, body: &str) -> bollard::Docker {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_owned();
+        let body = body.to_owned();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            loop {
+                let read = stream.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    return;
+                }
+                request.extend_from_slice(&chunk[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        bollard::Docker::connect_with_http(
+            &format!("http://{address}"),
+            5,
+            &bollard::ClientVersion {
+                major_version: 1,
+                minor_version: 41,
+            },
+        )
+        .unwrap()
+    }
+
+    let docker = mock_response(
+        "200 OK",
+        r#"{"Id":"sha256:abc","Config":{"Entrypoint":["/entrypoint"],"Cmd":["serve","--port=80"]},"Architecture":"amd64","Os":"linux"}"#,
+    )
+    .await;
+    let image = oxendock::docker::images::inspect(&docker, "example:latest")
+        .await
+        .unwrap();
+    let config = image.config.unwrap();
+    assert_eq!(config.entrypoint, Some(vec!["/entrypoint".into()]));
+    assert_eq!(config.cmd, Some(vec!["serve".into(), "--port=80".into()]));
+
+    let docker = mock_response(
+        "400 Bad Request",
+        r#"{"message":"invalid image metadata: missing field Type"}"#,
+    )
+    .await;
+    let error = oxendock::docker::images::inspect(&docker, "example:broken")
+        .await
+        .unwrap_err();
+    assert!(error.contains("missing field Type"), "{error}");
 }
 
 #[test]

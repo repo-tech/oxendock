@@ -125,8 +125,15 @@ async fn real_docker_full_lifecycle_volume_network_exec() {
                 .build();
             let mut pull = client.create_image(Some(opts), None, None);
             while let Some(item) = pull.next().await {
-                if let Err(e) = item {
-                    return Err(format!("failed to pull {test_image}: {e}"));
+                match item {
+                    Ok(info) => {
+                        if let Some(error) = images::pull_stream_error(&info) {
+                            return Err(format!("failed to pull {test_image}: {error}"));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(format!("failed to pull {test_image}: {error}"));
+                    }
                 }
             }
         }
@@ -239,6 +246,23 @@ async fn real_docker_full_lifecycle_volume_network_exec() {
             return Err("expected log marker from running test container".into());
         }
 
+        // Pause, resume, and restart are checked against a live Engine.
+        containers::pause(client, &ctr_id)
+            .await
+            .map_err(|e| format!("pause container: {e}"))?;
+        let paused = containers::inspect(client, &ctr_id)
+            .await
+            .map_err(|e| format!("inspect paused container: {e}"))?;
+        if paused.state.as_ref().and_then(|state| state.paused) != Some(true) {
+            return Err("container did not report paused state".into());
+        }
+        containers::unpause(client, &ctr_id)
+            .await
+            .map_err(|e| format!("unpause container: {e}"))?;
+        containers::restart(client, &ctr_id, 2)
+            .await
+            .map_err(|e| format!("restart container: {e}"))?;
+
         // Interactive exec
         let (_exec_id, shell, stdin_tx, _exit_rx, mut output) =
             exec::start_interactive_exec(client, &ctr_id, Some("/bin/sh"), 80, 24)
@@ -283,6 +307,12 @@ async fn real_docker_full_lifecycle_volume_network_exec() {
         containers::stop(client, &ctr_id, 2)
             .await
             .map_err(|e| format!("stop container: {e}"))?;
+        containers::start(client, &ctr_id)
+            .await
+            .map_err(|e| format!("start stopped container: {e}"))?;
+        containers::stop(client, &ctr_id, 2)
+            .await
+            .map_err(|e| format!("stop restarted container: {e}"))?;
         containers::remove(client, &ctr_id, false, false)
             .await
             .map_err(|e| format!("remove container: {e}"))?;

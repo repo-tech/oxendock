@@ -101,9 +101,30 @@ pub fn render_images(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
 
     if let Some(transfer) = state.image_transfer.clone() {
         ui.add_space(8.0);
-        progress_panel(ui, &transfer, || {
-            let _ = command_tx.try_send(Command::CancelImageTransfer);
-        });
+        progress_panel(
+            ui,
+            &transfer,
+            || {
+                let _ = command_tx.try_send(Command::CancelImageTransfer);
+            },
+            || match transfer.operation.as_str() {
+                "Pull" => {
+                    let (repository, tag) = split_repo_tag(&transfer.reference);
+                    let _ = command_tx.try_send(Command::PullImage {
+                        repository: repository.into(),
+                        tag: tag.into(),
+                        registry_id: transfer.registry_id.clone(),
+                    });
+                }
+                "Push" => {
+                    let _ = command_tx.try_send(Command::PushImage {
+                        reference: transfer.reference.clone(),
+                        registry_id: transfer.registry_id.clone(),
+                    });
+                }
+                _ => {}
+            },
+        );
     }
 
     ui.add_space(8.0);
@@ -224,8 +245,11 @@ pub fn render_images(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                                     .clicked()
                                 {
                                     state.active_image_id = Some(img.id.clone());
+                                    state.active_image_reference = Some(primary_ref.clone());
                                     state.inspected_image = None;
+                                    state.image_inspect_error = None;
                                     state.image_history.clear();
+                                    state.image_history_error = None;
                                     let _ = command_tx
                                         .try_send(Command::InspectImage(primary_ref.clone()));
                                     let _ = command_tx
@@ -277,8 +301,11 @@ pub fn render_images(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     if ui.small_button("Inspect").clicked() {
                                         state.active_image_id = Some(img.id.clone());
+                                        state.active_image_reference = Some(primary_ref.clone());
                                         state.inspected_image = None;
+                                        state.image_inspect_error = None;
                                         state.image_history.clear();
+                                        state.image_history_error = None;
                                         let _ = command_tx
                                             .try_send(Command::InspectImage(primary_ref.clone()));
                                         let _ = command_tx.try_send(Command::FetchImageHistory(
@@ -318,14 +345,19 @@ pub fn render_images(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Sende
 
     if let Some(active_id) = state.active_image_id.clone() {
         ui.add_space(10.0);
-        render_image_details(ui, state, &active_id);
+        render_image_details(ui, state, &active_id, command_tx);
     }
 
     render_tag_modal(ui.ctx(), state, command_tx);
     render_push_modal(ui.ctx(), state, command_tx);
 }
 
-fn render_image_details(ui: &mut egui::Ui, state: &mut AppState, active_id: &str) {
+fn render_image_details(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    active_id: &str,
+    command_tx: &Sender<Command>,
+) {
     surface(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(
@@ -336,6 +368,7 @@ fn render_image_details(ui: &mut egui::Ui, state: &mut AppState, active_id: &str
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
                     state.active_image_id = None;
+                    state.active_image_reference = None;
                 }
             });
         });
@@ -351,7 +384,22 @@ fn render_image_details(ui: &mut egui::Ui, state: &mut AppState, active_id: &str
         ui.add_space(4.0);
 
         let Some(insp) = &state.inspected_image else {
-            loading_state(ui, "Loading image inspection...");
+            if let Some(error) = &state.image_inspect_error {
+                ui.label(
+                    egui::RichText::new("Image inspection failed")
+                        .strong()
+                        .color(theme::error_color()),
+                );
+                ui.label(egui::RichText::new(error).small().color(theme::muted_fg()));
+                if ui.small_button("Retry inspection").clicked()
+                    && let Some(reference) = state.active_image_reference.clone()
+                {
+                    state.image_inspect_error = None;
+                    let _ = command_tx.try_send(Command::InspectImage(reference));
+                }
+            } else {
+                loading_state(ui, "Loading image inspection...");
+            }
             return;
         };
 
@@ -414,11 +462,25 @@ fn render_image_details(ui: &mut egui::Ui, state: &mut AppState, active_id: &str
             }
             ImageDetailTab::Layers => {
                 if state.image_history.is_empty() {
-                    ui.label(
-                        egui::RichText::new("No layer history available.")
-                            .small()
-                            .color(theme::muted_fg()),
-                    );
+                    if let Some(error) = &state.image_history_error {
+                        ui.label(
+                            egui::RichText::new(error)
+                                .small()
+                                .color(theme::error_color()),
+                        );
+                        if ui.small_button("Retry layer history").clicked()
+                            && let Some(reference) = state.active_image_reference.clone()
+                        {
+                            state.image_history_error = None;
+                            let _ = command_tx.try_send(Command::FetchImageHistory(reference));
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new("No layer history available.")
+                                .small()
+                                .color(theme::muted_fg()),
+                        );
+                    }
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt("image-layers-scroll")

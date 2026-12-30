@@ -281,6 +281,21 @@ impl StructuredError {
                 retryable: false,
                 raw_detail: detail.to_string(),
             }
+        } else if lower.contains("mismatched image rootfs")
+            || lower.contains("mismatched image rootfs and manifest layers")
+            || (lower.contains("snapshotter") && lower.contains("manifest layers"))
+            || lower.contains("failed to unpack image")
+        {
+            Self {
+                title: "Docker image storage failure".into(),
+                what_happened: format!(
+                    "{context}: Docker Engine failed while unpacking image layers: {detail}"
+                ),
+                likely_cause: "The Docker Engine reported that image manifest layers do not match the image root filesystem while unpacking into its configured storage backend. The response alone cannot distinguish inconsistent daemon content metadata from an Engine or storage-backend defect.".into(),
+                suggested_action: "Keep this error detail and inspect Docker Desktop diagnostics, Engine version, storage backend, and available disk space. Avoid pruning or resetting Docker storage until its data is backed up and the daemon logs have been reviewed.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
         } else if lower.contains("unauthorized")
             || lower.contains("authentication required")
             || lower.contains("401")
