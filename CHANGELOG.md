@@ -61,6 +61,7 @@
 - Persisted `settings.json` to per-user OS config directory (`%LOCALAPPDATA%\OxenDock\` / `~/.config/oxendock/`) with legacy read fallback
 
 ### Fixed
+- Hid Windows console window when launching `oxendock-desktop.exe` (`windows_subsystem = "windows"`), and suppressed popup console windows when spawning `oxendockd.exe` and `docker compose` (`CREATE_NO_WINDOW`)
 - Fixed Windows named-pipe normalization to match Bollard 0.22's forward-slash format (`//./pipe/...`) and active Docker context discovery
 - Fixed Light theme rendering (previously overwritten with dark colors)
 - Fixed `PullImage` falsely reporting completion after stream errors

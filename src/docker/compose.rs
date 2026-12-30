@@ -92,6 +92,8 @@ pub async fn detect_compose() -> ComposeEnvironment {
 
     for (prog, args) in candidates {
         let mut cmd = Command::new(prog);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
         cmd.args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -218,6 +220,8 @@ pub async fn list_projects(
     }
 
     let mut cmd = Command::new(&env.program);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     cmd.args(&env.prefix_args)
         .args(["ls", "--all", "--format", "json"])
         .stdout(Stdio::piped())
@@ -324,6 +328,8 @@ pub async fn run_compose_action(
     }
 
     let mut cmd = Command::new(&env.program);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     cmd.args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

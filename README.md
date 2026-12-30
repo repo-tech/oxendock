@@ -204,7 +204,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo build --release
 ```
 
-See [Development Guide](docs/DEVELOPMENT.md), [Testing Guide](docs/TESTING.md), [Contributing Guide](CONTRIBUTING.md), and [Roadmap](docs/ROADMAP.md).
+See [Development Guide](docs/DEVELOPMENT.md), [Testing Guide](docs/TESTING.md), [Troubleshooting](docs/troubleshooting.md), [Rux Integration Spec (Future Work)](docs/rux-integration.md), [Contributing Guide](CONTRIBUTING.md), and [Roadmap](docs/ROADMAP.md).
 
 ## GitHub Actions
 

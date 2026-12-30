@@ -290,6 +290,15 @@ impl Runtime {
                         let mut proc = std::process::Command::new(daemon_path);
                         proc.env("OXENDOCK_IPC_ENDPOINT", &config.endpoint);
                         proc.env("OXENDOCK_DATA_DIR", &config.data_dir);
+                        proc.stdin(std::process::Stdio::null());
+                        proc.stdout(std::process::Stdio::null());
+                        proc.stderr(std::process::Stdio::null());
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                            proc.creation_flags(CREATE_NO_WINDOW);
+                        }
                         match proc.spawn() {
                             Ok(_) => emit(
                                 &event_tx,
