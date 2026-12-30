@@ -10,11 +10,10 @@ A fast, native Docker management experience for Windows—built with **Rust · e
 
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
+[![100% Rust](https://img.shields.io/badge/Rust-100%25-orange.svg)](https://www.rust-lang.org/)
 [![Version](https://img.shields.io/badge/version-0.3.2-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
 [![Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases)](https://github.com/repo-tech/oxendock/releases/latest)
-[![100% Rust](https://img.shields.io/badge/Rust-100%25-CE422B?logo=rust&logoColor=white)](https://github.com/repo-tech/oxendock)
 
 [Download (.msi / .exe)](https://github.com/repo-tech/oxendock/releases/latest) ·
 [How It Compares](#how-oxendock-compares) ·
