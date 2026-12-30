@@ -4,6 +4,7 @@
 //! `src/cloud/authentication.rs`, never in plaintext JSON files and never logged.
 
 pub mod context;
+pub mod conversations;
 pub mod providers;
 
 use crate::cloud::authentication::{delete_secret, has_secret, read_secret, store_secret};
@@ -100,7 +101,7 @@ impl AiProfile {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AiRole {
     User,
     Assistant,
@@ -117,14 +118,36 @@ pub struct AiProposedAction {
     pub target: String, // container id/name if applicable
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AiMessage {
     pub role: AiRole,
     pub content: String,
     pub timestamp: String,
+    pub created_at_ms: u64,
+    pub provider_kind: AiProviderKind,
+    pub model: String,
     pub token_info: Option<String>,
     pub proposed_action: Option<AiProposedAction>,
     pub action_submitted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiConversation {
+    pub id: String,
+    pub title: String,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub provider_kind: AiProviderKind,
+    pub model: String,
+    pub messages: Vec<AiMessage>,
+}
+
+pub fn unix_timestamp_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u64::MAX as u128) as u64
 }
 
 pub fn ai_profiles_path() -> PathBuf {

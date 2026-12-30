@@ -21,8 +21,18 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
                     AiProviderKind::Ollama.default_endpoint().into(),
                 ));
             }
-            if !state.ai_messages.is_empty() && ui.button("Clear Chat").clicked() {
-                state.ai_messages.clear();
+            if !state.ai_messages.is_empty() {
+                ui.add_enabled_ui(!state.ai_loading, |ui| {
+                    if ui.button("Clear Chat").clicked()
+                        && let Err(error) = state.clear_active_ai_conversation()
+                    {
+                        state.push_notification(
+                            NotificationLevel::Error,
+                            "AI history not saved",
+                            error,
+                        );
+                    }
+                });
             }
         },
     );
@@ -41,6 +51,90 @@ pub fn render_oxen_ai(ui: &mut egui::Ui, state: &mut AppState, command_tx: &Send
     }
 
     let profile = active_profile.unwrap();
+
+    // Conversation history controls. Selecting, creating, and deleting a chat
+    // goes through AppState so the visible transcript and durable history stay in sync.
+    surface(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let active_id = state.active_ai_conversation_id.clone();
+            let active_title = state
+                .ai_conversations
+                .iter()
+                .find(|conversation| Some(conversation.id.as_str()) == active_id.as_deref())
+                .map(|conversation| conversation.title.as_str())
+                .unwrap_or("No conversation");
+            let mut selected_id = active_id.clone().unwrap_or_default();
+            ui.add_enabled_ui(!state.ai_loading, |ui| {
+                egui::ComboBox::from_id_salt("oxen-ai-conversation-history")
+                    .selected_text(active_title)
+                    .show_ui(ui, |ui| {
+                        for conversation in &state.ai_conversations {
+                            ui.selectable_value(
+                                &mut selected_id,
+                                conversation.id.clone(),
+                                &conversation.title,
+                            );
+                        }
+                    });
+            });
+            if Some(selected_id.as_str()) != active_id.as_deref()
+                && !selected_id.is_empty()
+                && let Err(error) = state.select_ai_conversation(&selected_id)
+            {
+                state.push_notification(NotificationLevel::Error, "Conversation not opened", error);
+            }
+            ui.add_enabled_ui(!state.ai_loading, |ui| {
+                if ui.button("New Chat").clicked()
+                    && let Err(error) = state.create_ai_conversation(profile.kind, &profile.model)
+                {
+                    state.push_notification(
+                        NotificationLevel::Error,
+                        "Conversation not created",
+                        error,
+                    );
+                }
+            });
+            ui.add_enabled_ui(state.active_ai_conversation_id.is_some(), |ui| {
+                let rename = ui.add(
+                    egui::TextEdit::singleline(&mut state.ai_conversation_rename_draft)
+                        .desired_width(180.0)
+                        .hint_text("Conversation title"),
+                );
+                if (ui.small_button("Rename").clicked()
+                    || (rename.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter))))
+                    && let Err(error) = state
+                        .rename_active_ai_conversation(&state.ai_conversation_rename_draft.clone())
+                {
+                    state.push_notification(
+                        NotificationLevel::Warning,
+                        "Conversation not renamed",
+                        error,
+                    );
+                }
+                ui.add_enabled_ui(!state.ai_loading, |ui| {
+                    if ui.small_button("Delete Chat").clicked()
+                        && let Err(error) = state.delete_active_ai_conversation()
+                    {
+                        state.push_notification(
+                            NotificationLevel::Error,
+                            "Conversation not deleted",
+                            error,
+                        );
+                    }
+                });
+            });
+        });
+        if let Some(error) = &state.ai_conversation_storage_load_error {
+            ui.label(
+                egui::RichText::new(format!("Conversation history could not be loaded: {error}"))
+                    .small()
+                    .color(theme::error_color()),
+            );
+        }
+    });
+
+    ui.add_space(8.0);
 
     // Active Provider Bar
     surface(ui, |ui| {
@@ -330,14 +424,35 @@ fn dispatch_ai_prompt(
     }
 
     state.ai_last_prompt = Some(trimmed.clone());
+    if state.active_ai_conversation_id.is_none()
+        && let Err(error) = state.create_ai_conversation(profile.kind, &profile.model)
+    {
+        state.push_notification(NotificationLevel::Error, "AI history not saved", error);
+    }
+    if let Some(conversation) = state.ai_conversations.iter_mut().find(|conversation| {
+        Some(conversation.id.as_str()) == state.active_ai_conversation_id.as_deref()
+    }) {
+        conversation.provider_kind = profile.kind;
+        conversation.model = profile.model.clone();
+        if conversation.title == "New chat" {
+            conversation.title = trimmed.chars().take(48).collect();
+            state.ai_conversation_rename_draft = conversation.title.clone();
+        }
+    }
     state.ai_messages.push(crate::ai::AiMessage {
         role: AiRole::User,
         content: trimmed,
         timestamp: crate::state::app_state::current_clock_hms(),
+        created_at_ms: crate::ai::unix_timestamp_ms(),
+        provider_kind: profile.kind,
+        model: profile.model.clone(),
         token_info: None,
         proposed_action: None,
         action_submitted: false,
     });
+    if let Err(error) = state.persist_active_ai_conversation() {
+        state.push_notification(NotificationLevel::Error, "AI history not saved", error);
+    }
     state.ai_loading = true;
     state.ai_streaming_buffer.clear();
     true
@@ -603,6 +718,9 @@ mod tests {
             role: AiRole::Assistant,
             content: String::new(),
             timestamp: String::new(),
+            created_at_ms: 0,
+            provider_kind: AiProviderKind::Ollama,
+            model: String::new(),
             token_info: None,
             proposed_action: None,
             action_submitted: false,
@@ -631,6 +749,9 @@ mod tests {
             role: AiRole::Assistant,
             content: String::new(),
             timestamp: String::new(),
+            created_at_ms: 0,
+            provider_kind: AiProviderKind::Ollama,
+            model: String::new(),
             token_info: None,
             proposed_action: None,
             action_submitted: false,
