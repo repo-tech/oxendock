@@ -3,13 +3,13 @@
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-0.3.1-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.2-blueviolet.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
 [![GitHub Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases&sort=semver)](https://github.com/repo-tech/oxendock/releases/latest)
 
 **OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
 
-> Release version: **0.3.1**
+> Release version: **0.3.2**
 >
 > OxenDock is under active development. Docker Desktop is recommended on Windows;
 > live Engine compatibility is verified against the Docker Engine API.
@@ -18,7 +18,7 @@
 
 | Channel | Version | Download |
 |---|---|---|
-| Latest release | `v0.3.1` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
+| Latest release | `v0.3.2` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
 | Windows Package Manager | `v0.2.0` | Manifest prepared; submission to the Winget community repository is pending |
 | Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
 
@@ -40,7 +40,7 @@ winget upgrade --exact --id RepoTech.OxenDock --source winget
 ### Direct download
 
 1. Open the latest GitHub release.
-2. Download `OxenDock-Setup-v0.3.1-x64.msi` (or `OxenDock-v0.3.1-windows-x86_64.exe`).
+2. Download `OxenDock-Setup-v0.3.2-x64.msi` (or `OxenDock-v0.3.2-windows-x86_64.exe`).
 3. Verify the accompanying `.sha256` file.
 4. Run OxenDock on Windows 10 or Windows 11 (64-bit).
 5. Install or start Docker Desktop, then click **Retry connection** in OxenDock.

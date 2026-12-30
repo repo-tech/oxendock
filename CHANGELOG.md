@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.2] - 2026-12-30
+
+### Fixed
+- Removed invalid target tuple from `rust-toolchain.toml` (`channel = "1.98.0"`) so GitHub Actions `rustup` parses the toolchain cleanly
+- Reordered `.github/workflows/release.yml` to install Rust before running `cargo metadata` for release tag verification and added exit-code checking
+
+### Documentation
+- Updated `README.md` for the `v0.3.2` release
+
 ## [0.3.1] - 2026-12-30
 
 ### Fixed
