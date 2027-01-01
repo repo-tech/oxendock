@@ -1,3 +1,9 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # OxenDock Daemon IPC Protocol
 
 The OxenDock daemon uses newline-delimited UTF-8 JSON over a local transport.

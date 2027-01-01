@@ -1,3 +1,9 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # OxenDock Architecture
 
 ## System Purpose
@@ -6,9 +12,9 @@ OxenDock is a native Rust desktop application that manages an existing Docker
 Engine through its API. It is not a Docker Engine replacement and does not
 implement an independent container runtime.
 
-Source version: `0.3.0` (release candidate; not tagged or published)
-Release platform: Windows 10/11
-Linux/macOS status: release validation pending
+Source version: `0.3.2` (repository tag exists; live Docker restart recovery remains unverified)
+Validated build target: Windows x86-64 GNU
+Linux/macOS status: not claimed as supported
 Desktop: egui 0.29 / eframe 0.29
 Runtime: Tokio 1
 Docker client: Bollard 0.22
@@ -45,14 +51,35 @@ egui UI
   v
 Background Runtime
   |
-  | Bollard Docker API client
+  | actor-owned Bollard Docker API client
   v
-Docker Desktop / Docker Engine
+Existing Docker Desktop / Docker Engine
 ```
 
 The UI never executes blocking Docker operations. It sends typed commands to the
-Tokio runtime and receives typed events on a bounded channel. Docker operations
-remain an external-engine integration, not an OxenDock runtime implementation.
+Tokio runtime and receives typed events on bounded channels. One runtime command
+actor creates and replaces the Engine client. Automatic recovery requests use a
+shared 2, 4, 8, 16, then 30 second backoff; explicit user Connect requests bypass
+the gate. A healthy existing client is reused. This prevents separate UI and log
+workers from constructing competing clients.
+
+The actor publishes a monotonically increasing Engine generation when its
+connection state changes. Per-container log subscriptions carry both a
+subscription token and that Engine generation. Workers drop batches from an
+obsolete generation, use the shared replacement client after recovery, and keep
+their own bounded resume cursor and replay filter. Up to eight subscriptions can
+be active; stopped or removed containers end their subscriptions. Exec sessions
+are tied to their exec ID, stopped when the Engine connection changes, and must
+be created again after reconnect. PTY resize work is coalesced per session.
+
+Runtime shutdown cancels and awaits log workers, the Docker event watcher, image
+transfer tasks, exec output, and PTY resize tasks before acknowledging shutdown.
+One-shot operations are not resumed after shutdown. These lifecycle behaviors
+have offline tests; Windows named-pipe recovery has not yet been demonstrated
+against a live Docker Desktop restart.
+
+Docker operations remain an external-engine integration, not an OxenDock runtime
+implementation.
 
 ## Subsystem Boundaries
 
@@ -86,7 +113,7 @@ does not meet the architecture of a container runtime.
 - Registry profiles use OS credential stores; they do not represent a private
   registry proxy or an independent image-distribution service.
 
-## Target Architecture
+## Future Architecture (Not Implemented)
 
 ```text
 Native egui/eframe Desktop

@@ -1,12 +1,19 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # OxenDock Roadmap
 
-## Current Source Target: 0.3.0 Release Candidate
+## Current Source Version: 0.3.2
 
 The current source includes the native desktop client, Docker Engine API
 integration, container/image/volume/network workflows, Compose support, a local
 daemon IPC service, OS credential storage, and the Oxen AI workspace. The
-`0.3.0` source version is under release validation; it is not tagged or
-published. The latest published version remains `v0.2.0`.
+The repository contains a `v0.3.2` tag. Confirm GitHub Releases before relying
+on an installer or published binary. Live Docker Desktop restart recovery
+remains unverified.
 
 ## Release Validation
 
@@ -15,7 +22,9 @@ published. The latest published version remains `v0.2.0`.
 - Build and validate the Windows MSI, including upgrade and uninstall behavior.
 - Validate Linux/macOS compilation and packaging on native runners before
   claiming those platforms as supported.
-- Create the `v0.3.0` tag only from `main` after all release gates pass.
+- Validate Docker Desktop restart recovery against a live Engine.
+- Repeat performance measurements against the current release source.
+- Prepare future version tags only from `main` after release gates pass.
 
 The current Windows host reports Docker CLI client API `1.57`, matching
 Bollard 0.22's default API version. The Docker daemon endpoint was unavailable

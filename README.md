@@ -1,237 +1,142 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+Licensed under the MIT License. See LICENSE.
+-->
+
 # OxenDock
+
+### A native Windows container management platform
 
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
+[![Rust 1.98](https://img.shields.io/badge/Rust-1.98-orange.svg)](https://www.rust-lang.org/)
+[![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4.svg)](docs/INSTALLATION.md)
 [![Version](https://img.shields.io/badge/version-0.3.2-blueviolet.svg)](CHANGELOG.md)
-[![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/DEVELOPMENT.md)
-[![GitHub Release](https://img.shields.io/github/v/release/repo-tech/oxendock?include_prereleases&sort=semver)](https://github.com/repo-tech/oxendock/releases/latest)
+[![GitHub release](https://img.shields.io/github/v/release/repo-tech/oxendock)](https://github.com/repo-tech/oxendock/releases)
 
-**OxenDock** is a lightweight, native Windows desktop application for Docker container management. It is built with Rust, egui, and Tokio to provide a fast, minimal-footprint alternative to browser-heavy container-management tools.
+Manage containers, images, networks, volumes, logs, and interactive terminals through a native Rust desktop experience. OxenDock is built for developers who want a focused, lightweight, and transparent way to work with Docker infrastructure.
 
-> Release version: **0.3.2**
->
-> OxenDock is under active development. Docker Desktop is recommended on Windows;
-> live Engine compatibility is verified against the Docker Engine API.
+**OxenDock is a Docker Engine client. It does not bundle or independently run Docker Engine.** On Windows it connects to an available Engine, commonly the one provided by Docker Desktop.
 
-## Download OxenDock
+[Releases](https://github.com/repo-tech/oxendock/releases) · [Documentation](docs/ARCHITECTURE.md) · [Testing guide](docs/TESTING.md) · [Report a vulnerability](SECURITY.md)
 
-| Channel | Version | Download |
-|---|---|---|
-| Latest release | `v0.3.2` | [GitHub Releases](https://github.com/repo-tech/oxendock/releases/latest) |
-| Windows Package Manager | `v0.2.0` | Manifest prepared; submission to the Winget community repository is pending |
-| Source | `main` | [Download ZIP](https://github.com/repo-tech/oxendock/archive/refs/heads/main.zip) |
+## About OxenDock
 
-### Winget
+OxenDock brings common Docker workflows into a native Windows application. It uses Rust with egui and eframe for the desktop interface, Tokio for asynchronous work, and Bollard for Docker Engine API requests. This keeps the UI responsive while Docker operations run in the background.
 
-The Winget manifest is prepared and validated. It becomes available only after the
-manifest pull request is submitted to and merged in the Microsoft `winget-pkgs` repository.
+The application also includes a separate local daemon and command-line client for OxenDock IPC features. That daemon is not the Docker backend and does not execute containers. The Docker Engine remains an external service.
 
-```powershell
-winget install --exact --id RepoTech.OxenDock --source winget
+## Created by Himanshu Gupta — Repo-Tech
+
+OxenDock is an independent open-source project created by Himanshu Gupta under Repo-Tech. Its technical direction is a native Windows Docker management client with explicit runtime boundaries, visible errors, and no bundled browser runtime.
+
+## Capabilities
+
+| Area | Available functionality |
+|---|---|
+| Engine connection | Windows named-pipe discovery, custom endpoints, health checks, diagnostics, and bounded automatic reconnect requests |
+| Containers | List, create, inspect, start, stop, restart, pause, unpause, kill, rename, remove, and prune |
+| Logs | Live stdout/stderr, filtering, bounded local history, replay filtering after reattachment, and copy of visible logs |
+| Terminal | Interactive Docker exec with PTY resize; a shell session is invalidated after an Engine connection change and must be started again |
+| Images | List, inspect, history, pull with layer progress, push, tag, remove, and prune |
+| Volumes and networks | List, inspect, create, remove, prune, and supported container mount or network operations |
+| Compose | Detect Docker Compose, discover projects, validate files, and run supported Compose actions through the installed Compose command |
+| Monitoring | Host metrics, Docker storage summary, and per-container resource statistics |
+| Registries | Registry profiles with credentials stored in the operating system credential store where supported |
+| Oxen AI (optional) | Streaming integrations for Ollama, OpenAI, Anthropic, and Gemini; credentials use OS storage where supported |
+| CLI and daemon | `oxendock` CLI and `oxendockd` local IPC service for daemon health, version, info, and shutdown operations |
+
+Docker workflows require a reachable Docker Engine. The current release does not provide an independent OCI runtime, WSL2-hosted OxenDock Engine, or Docker-compatible server.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Desktop[OxenDock on Windows]
+        UI[egui / eframe UI]
+        Actor[Tokio runtime actor]
+        Bollard[Bollard Docker client]
+        CLI[oxendock CLI]
+        IPC[OxenDock IPC client]
+        UI --> Actor --> Bollard
+        UI --> IPC
+        CLI --> IPC
+    end
+    Engine[Existing Docker Engine<br/>Docker Desktop or another endpoint]
+    Daemon[oxendockd local IPC service]
+    Bollard -->|named pipe or configured endpoint| Engine
+    IPC -->|named pipe or Unix socket| Daemon
 ```
 
-Upgrade an existing installation:
+The runtime actor owns Docker client creation and replacement. Automatic reconnect requests share its bounded 2, 4, 8, 16, then 30 second backoff; an explicit user Connect request bypasses that gate. Log subscriptions use the actor's published Engine generation, discard stale output, and are capped at eight active subscriptions. A subscription stops when its container is stopped or removed. The details and current live-test limitation are in the [testing guide](docs/TESTING.md).
 
-```powershell
-winget upgrade --exact --id RepoTech.OxenDock --source winget
-```
+The `oxendockd` process is a distinct local IPC service. It is not in the Docker request path and does not host the Docker Engine.
 
-### Direct download
+## System requirements
 
-1. Open the latest GitHub release.
-2. Download `OxenDock-Setup-v0.3.2-x64.msi` (or `OxenDock-v0.3.2-windows-x86_64.exe`).
-3. Verify the accompanying `.sha256` file.
-4. Run OxenDock on Windows 10 or Windows 11 (64-bit).
-5. Install or start Docker Desktop, then click **Retry connection** in OxenDock.
+- Windows 10 or Windows 11, 64-bit.
+- A reachable Docker Engine for container, image, volume, and network operations. Docker Desktop with Linux containers is the primary Windows workflow.
+- For source builds, Rust `1.98.0` from the repository toolchain pin.
+- For the verified local GNU Windows build, `x86_64-pc-windows-gnu` and MinGW-w64 GCC/linker are required.
+- OxenDock does not bundle a VM, WSL2 distribution, Docker Engine, Electron, or WebView runtime.
 
-> Windows SmartScreen may show an unsigned-binary warning until OxenDock is digitally signed.
+## Install
 
-## What OxenDock Provides
+Download the Windows installer or executable from [GitHub Releases](https://github.com/repo-tech/oxendock/releases). The release workflow names the artifacts `OxenDock-Setup-v<version>-x64.msi` and `OxenDock-v<version>-windows-x86_64.exe`; verify the published checksum when provided.
 
-| Dashboard | Containers | Images & Networks |
-|---|---|---|
-| Live engine and host metrics | Lifecycle controls and logs | Local inventory and pull operations |
-| Real Docker connection state | Container inspect and status | Network attach and detach |
+After installation, start Docker Desktop or another supported Engine endpoint, wait for it to become ready, and open OxenDock. If the Engine is unavailable, the Engine diagnostics panel shows the connection result and available actions. See [installation instructions](docs/INSTALLATION.md) and [troubleshooting](docs/troubleshooting.md).
 
-## Highlights
-
-- Native Rust desktop application with egui
-- Docker Desktop integration through Bollard 0.22
-- Windows named-pipe and HTTP/TCP engine discovery
-- Automatic Docker connection and engine health checks
-- Container list with start, stop, restart, pause, unpause, inspect, logs, and remove actions
-- Local image list and Docker image pull progress
-- Docker network list plus container connect/disconnect operations
-- Container details and recent log viewer
-- Dashboard engine, container, image, storage, and host metrics
-- Real host disk usage from sysinfo
-- Async Tokio runtime; UI remains responsive
-- JSON application settings
-- Friendly loading, disconnected, and error states
-- No simulated containers, images, networks, or disk metrics
-- Independent `oxendockd` daemon with health/version/info/shutdown protocol
-- Platform-native named-pipe and Unix socket IPC foundation
-- `oxendock` CLI for daemon start, status, stop, version, and info
-
-## Docker Requirements
-
-OxenDock uses the Docker Engine API. Docker Desktop is recommended on Windows.
-
-- Install Docker Desktop, or start an existing installation.
-- Enable the Docker Engine and wait until Docker Desktop reports it is running.
-- OxenDock connects using Docker's Windows named pipe.
-- Docker Engine must be running before container or image operations can succeed.
-
-OxenDock includes UI actions to start Docker Desktop or launch Docker Desktop installation through `winget` when Docker Desktop is missing.
-
-```powershell
-winget install --exact --id Docker.DockerDesktop
-```
-
-## Getting Started
-
-### Prerequisites
-
-- Windows 10 or Windows 11
-- Docker Desktop for Windows
-- Rust 1.85 or newer
-- Git
-
-### Run from Source
+## Build from source
 
 ```powershell
 git clone https://github.com/repo-tech/oxendock.git
 cd oxendock
-cargo run --release
+
+# Use the pinned GNU toolchain and target explicitly.
+cargo +1.98.0-x86_64-pc-windows-gnu check --target x86_64-pc-windows-gnu
+cargo +1.98.0-x86_64-pc-windows-gnu run --release --target x86_64-pc-windows-gnu --bin oxendock-desktop
 ```
 
-### Build Release Binary
+For the full test, Clippy, and release commands, see [docs/TESTING.md](docs/TESTING.md). The GNU target requires a working MinGW-w64 toolchain; Rust compilation alone does not establish Docker Desktop integration.
 
-```powershell
-cargo build --release
-.\target\release\oxendock.exe
-```
+## Performance and transparency
 
-The release profile is configured for a small native binary; it does not require a WebView or browser runtime.
+Measurements below describe the OxenDock GUI process only. The Docker Engine and any Docker Desktop / WSL2 backend run separately and use their own memory allocation.
 
-## Features
-
-| Area | Status | Details |
-|---|---|---|
-| Docker connection | Implemented | Active Docker context, Windows named pipe (`//./pipe/...`), Unix socket, HTTP/TCP, custom endpoint, latency, auto-reconnect backoff |
-| Engine health & Diagnostics | Implemented | Independent Engine & Daemon probes, Compose detection, credential store status, structured error diagnostics, report copy |
-| Containers | Implemented | List, create, start, stop, restart, pause, unpause, kill, rename, remove, prune, search/filter/sort, multi-select, context menus |
-| Container details | Implemented | 9 tabs: Overview, Live Logs, Inspect (searchable JSON), Interactive Terminal (Docker Exec), Stats + sparklines, Environment, Ports, Mounts, Networks |
-| Images | Implemented | List, filter, multi-tag display, pull with real per-layer progress & cancel, push, tag, inspect, layers/history, remove, prune |
-| Volumes | Implemented | List, search, unused filter, create, inspect, remove, prune, container mount cross-referencing |
-| Networks | Implemented | List, search, create with IPAM subnet/gateway, inspect, connect/disconnect container picker, remove, prune |
-| Docker Compose | Implemented | Auto-detect `docker compose` / `docker-compose`, project discovery, YAML validate/up/start/stop/restart/rebuild/pull/down/logs |
-| Registries | Implemented | Docker Hub & custom registry profiles; Windows Credential Manager secure storage via native `advapi32` (never plaintext/logged) |
-| Cloud Hub | Implemented | Real Docker Hub search via Docker Engine `/images/search` API with one-click pull |
-| Resource Monitor | Implemented | Persistent `sysinfo` host CPU/RAM/Disk, OxenDock process footprint, Docker `/system/df` storage (strictly separated), per-container live stats |
-| Oxen AI (optional) | Implemented | Local Ollama, OpenAI, Anthropic, Gemini native SSE, custom endpoints; OS credential storage with key redaction; hardened streaming; atomic `v1` conversation history with stream-locked switching; explicit confirmation for proposed actions |
-| Settings | Implemented | Midnight Slate (Dark), Daylight Paper (Light), Slack Aubergine, and Pacific Ocean themes, custom Docker endpoint, default shell, polling interval, auto-reconnect, collapsible sidebar |
-
-### Runtime Boundary
-
-OxenDock 0.3.0 manages an existing Docker Engine through Bollard; it is not a
-replacement Docker Engine or an independent OCI runtime. The `oxendockd` process
-provides a separate local IPC service, not an OCI runtime. A WSL2 backend,
-Linux-native kernel runtime, OCI image engine, and Docker-compatible API server
-remain future work documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Project Structure
-
-```text
-src/
-  app.rs                 egui application shell
-  docker/                Docker service and engine transport
-  runtime/               Tokio command/event executor
-  state/                 Navigation, settings, and live data state
-  system/                Host disk and system information
-  ui/                    Native pages and theme
-tests/
-  architecture_tests.rs   Architecture and state coverage
-  docker_integration.rs   Docker probe and graceful daemon skip
-  state_tests.rs          Settings and state coverage
-docs/                     Development, testing, roadmap, and release docs
-```
-
-## How OxenDock Works
-
-OxenDock keeps the egui render thread independent from engine operations:
-
-1. The UI sends typed commands through a Tokio channel.
-2. The background runtime initializes a Bollard Docker client.
-3. Windows named-pipe discovery prefers Docker Desktop's local engine.
-4. Docker operations execute asynchronously and return typed events.
-5. The UI state updates only from runtime events.
-6. Loading, disconnected, success, and error states remain visible in the interface.
-
-This architecture avoids UI freezing and keeps Docker API failures explicit.
-
-## Performance and test snapshot
-
-The following Windows x86-64 measurements are a development snapshot, not a
-before/after comparison. The executable size is from the latest build; the
-startup and resource samples predate the latest AI stream-parser changes.
-The earlier 5.13 MB / 14-test figures were not measured on the same source
-revision and are not comparable.
-
-| Metric | Measurement | Method and limitations |
+| Measurement | Recorded value | Scope |
 |---|---:|---|
-| Release executable | 8,526,336 bytes (8.13 MiB) | Windows GNU x86-64 binary |
-| Workspace tests | 55 passed | `cargo test` on Windows (unit, architecture, credential store, daemon IPC, state, Docker integration) |
-| Startup to window | 1.27 s | Single process launch to a nonzero main-window handle |
-| Settled idle CPU | 0.56% | Six 5 s intervals after 30 s warm-up; one separate sample measured 18.71%, so this is not yet stable |
-| Working set / private bytes | 87.0 / 37.3 MiB | Point-in-time at the end of the repeated 30 s idle sample |
-| UI responsiveness / streaming memory | Not measured | No repeatable interaction or streaming workload benchmark yet |
+| GUI executable | 8,687,104 bytes (about 8.29 MiB) | GNU release artifact built from the current working tree on 2027-01-01 |
+| GUI private bytes at idle | 36.7 MiB | Single 20-second sample of the current GNU release executable with Docker Engine unavailable |
+| GUI CPU while idle | 0.75 CPU seconds over 20 seconds (3.75% of one logical core) | Same single process sample; not a repeatable benchmark |
+| GUI startup | 1.27 seconds | Earlier single launch to a nonzero window handle; not a repeatable benchmark |
+| GUI active-stream memory | Not established | No repeatable current-source streaming benchmark is recorded |
+| Docker Engine / WSL2 memory | Separate | Owned by the Engine/backend, not OxenDock.exe |
 
-No prior CPU, memory, or startup baseline is available, and the idle CPU samples
-vary substantially, so these numbers do not demonstrate an improvement. See
-[the engineering checklist](docs/ENGINEERING_CHECKLIST.md) for remaining
-verification and release work. Container operation latency depends on Docker
-Desktop, the local engine, disk speed, image size, and network speed.
+These figures are single-process observations, not a performance comparison or a benchmark guarantee. No active-stream memory or CPU sample was possible because Docker Engine was unavailable. OxenDock does not bundle a VM or Electron.
 
-## Development
+## Security and privacy
 
-```powershell
-cargo fmt --all -- --check
-cargo check
-cargo test
-cargo clippy --all-targets --all-features -- -D warnings
-cargo build --release
-```
+Registry and AI credentials use operating-system credential storage on supported platforms; profile metadata is stored separately. Docker Engine authentication remains under Docker Desktop or the configured Engine endpoint. OxenDock redacts credential material from supported diagnostics and does not claim that every external Docker or AI provider is private by default.
 
-See [Development Guide](docs/DEVELOPMENT.md), [Testing Guide](docs/TESTING.md), [Troubleshooting](docs/troubleshooting.md), [Rux Integration Spec (Future Work)](docs/rux-integration.md), [Contributing Guide](CONTRIBUTING.md), and [Roadmap](docs/ROADMAP.md).
+For vulnerability reports, follow [SECURITY.md](SECURITY.md). Do not include credentials or unredacted sensitive logs in public issues.
 
-## GitHub Actions
+## Roadmap
 
-The CI workflow runs on `windows-latest` for:
+**Current:** native Windows Docker Engine management client, local OxenDock IPC daemon and CLI, and the documented container, image, network, volume, Compose, terminal, and monitoring workflows.
 
-- Rust formatting
-- Cargo compilation
-- Unit and integration tests
-- Strict Clippy
-- Windows release build
+**Under validation:** reliable live recovery against Docker Desktop restarts, broader Windows runtime lifecycle testing, and repeatable performance measurements.
 
-The Docker daemon probe skips gracefully when Docker is unavailable in a hosted runner or local test environment.
+**Longer term:** explore WSL2 integration and independent Linux/OCI infrastructure. These are future directions; OxenDock does not currently replace Docker Engine.
 
-## Security
-
-OxenDock stores only application preferences and never stores Docker credentials itself. Docker authentication remains under Docker Desktop or Docker Engine control.
-
-Report security concerns privately by following [SECURITY.md](SECURITY.md).
+See [docs/ROADMAP.md](docs/ROADMAP.md) for project planning.
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening an issue or pull request.
+Bug reports, focused pull requests, and documentation improvements are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md), and run the quality gates in the [testing guide](docs/TESTING.md). Please preserve unrelated work and never commit credentials, private configuration, or generated build output.
 
-Use Conventional Commits, keep changes focused, preserve unrelated work, and run the complete quality gate before submission.
+## License and attribution
 
-## License
+OxenDock is distributed under the [MIT License](LICENSE).
 
-OxenDock is licensed under the [MIT License](LICENSE).
-
-Copyright (c) 2026 Himanshu Gupta
+**OxenDock is an independent open-source project created by Himanshu Gupta under Repo-Tech.**
