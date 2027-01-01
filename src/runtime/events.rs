@@ -185,14 +185,36 @@ pub enum Event {
 
     // Images
     ImageList(Vec<bollard::models::ImageSummary>),
-    ImageInspect(Box<bollard::models::ImageInspect>),
-    ImageHistory(Vec<bollard::models::ImageHistoryResponseItem>),
+    ImageInspect {
+        reference: String,
+        inspect: Box<bollard::models::ImageInspect>,
+    },
+    ImageInspectFailed {
+        reference: String,
+        error: String,
+    },
+    ImageHistory {
+        reference: String,
+        history: Vec<bollard::models::ImageHistoryResponseItem>,
+    },
+    ImageHistoryFailed {
+        reference: String,
+        error: String,
+    },
     ImageTransferStarted {
+        transfer_id: String,
         reference: String,
         operation: String,
+        registry_id: Option<String>,
     },
-    ImageLayerProgress(ImageLayerProgress),
+    ImageLayerProgress {
+        transfer_id: String,
+        reference: String,
+        operation: String,
+        layer: ImageLayerProgress,
+    },
     ImageTransferFinished {
+        transfer_id: String,
         reference: String,
         operation: String,
         error: Option<String>,

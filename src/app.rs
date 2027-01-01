@@ -377,9 +377,6 @@ impl OxenDockApp {
                     self.state.networks_loading = false;
                     self.state.compose_loading = false;
                     self.state.cloud_loading = false;
-                    if err.title == "Inspect image" {
-                        self.state.inspected_image = None;
-                    }
                     if err.title == "Docker Engine unavailable"
                         || err.title == "Endpoint unreachable"
                     {
@@ -476,26 +473,64 @@ impl OxenDockApp {
                     self.state.images_loading = false;
                     self.state.images = images;
                 }
-                Event::ImageInspect(insp) => {
-                    self.state.inspected_image = Some(*insp);
+                Event::ImageInspect { reference, inspect } => {
+                    if self.state.active_image_reference.as_deref() == Some(&reference) {
+                        self.state.inspected_image = Some(*inspect);
+                        self.state.image_inspect_error = None;
+                    }
                 }
-                Event::ImageHistory(hist) => {
-                    self.state.image_history = hist;
+                Event::ImageInspectFailed { reference, error } => {
+                    if self.state.active_image_reference.as_deref() == Some(&reference) {
+                        self.state.inspected_image = None;
+                        self.state.image_inspect_error = Some(error);
+                    }
+                }
+                Event::ImageHistory { reference, history } => {
+                    if self.state.active_image_reference.as_deref() == Some(&reference) {
+                        self.state.image_history = history;
+                        self.state.image_history_error = None;
+                    }
+                }
+                Event::ImageHistoryFailed { reference, error } => {
+                    if self.state.active_image_reference.as_deref() == Some(&reference) {
+                        self.state.image_history.clear();
+                        self.state.image_history_error = Some(error);
+                    }
                 }
                 Event::ImageTransferStarted {
+                    transfer_id,
                     reference,
                     operation,
+                    registry_id,
                 } => {
-                    self.state.image_transfer =
-                        Some(ImageTransferState::new(reference, &operation));
+                    self.state.image_transfer = Some(ImageTransferState::new_with_registry(
+                        transfer_id,
+                        reference,
+                        &operation,
+                        registry_id,
+                    ));
                 }
-                Event::ImageLayerProgress(layer) => {
-                    if let Some(transfer) = &mut self.state.image_transfer {
+                Event::ImageLayerProgress {
+                    transfer_id,
+                    reference: _,
+                    operation: _,
+                    layer,
+                } => {
+                    if let Some(transfer) = &mut self.state.image_transfer
+                        && transfer.matches_transfer(&transfer_id)
+                    {
                         transfer.update_layer(layer);
                     }
                 }
-                Event::ImageTransferFinished { error, .. } => {
-                    if let Some(transfer) = &mut self.state.image_transfer {
+                Event::ImageTransferFinished {
+                    transfer_id,
+                    reference: _,
+                    operation: _,
+                    error,
+                } => {
+                    if let Some(transfer) = &mut self.state.image_transfer
+                        && transfer.matches_transfer(&transfer_id)
+                    {
                         transfer.active = false;
                         transfer.error = error;
                         if transfer.error.is_none() {

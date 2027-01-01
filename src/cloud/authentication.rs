@@ -92,7 +92,10 @@ pub fn build_credentials(profile: &RegistryProfile) -> Result<DockerCredentials,
 pub fn credential_store_status() -> (&'static str, bool) {
     #[cfg(windows)]
     {
-        ("Windows Credential Manager (native advapi32)", true)
+        (
+            "Windows Credential Manager (native advapi32)",
+            win_cred::status().is_ok(),
+        )
     }
     #[cfg(target_os = "linux")]
     {
@@ -221,6 +224,7 @@ mod win_cred {
 
     const CRED_TYPE_GENERIC: u32 = 1;
     const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
+    const ERROR_NOT_FOUND: i32 = 1168;
 
     #[repr(C)]
     struct FileTime {
@@ -255,6 +259,27 @@ mod win_cred {
         ) -> i32;
         fn CredDeleteW(target_name: *const u16, cred_type: u32, flags: u32) -> i32;
         fn CredFree(buffer: *mut core::ffi::c_void);
+    }
+
+    /// Probe the current logon session without creating or modifying credentials.
+    pub fn status() -> Result<(), String> {
+        let target_w = wide_null("OxenDock/.__credential_store_status_probe__");
+        let mut credential = ptr::null_mut();
+        let ok = unsafe { CredReadW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
+        if ok != 0 {
+            if !credential.is_null() {
+                unsafe { CredFree(credential as *mut core::ffi::c_void) };
+            }
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_NOT_FOUND) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Windows Credential Manager is unavailable: {error}"
+            ))
+        }
     }
 
     fn wide_null(s: &str) -> Vec<u16> {

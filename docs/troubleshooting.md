@@ -32,6 +32,37 @@ Engine must be running:
 3. If using a custom endpoint (named pipe, Unix socket, or TCP), verify it in
    **Settings** and confirm `DOCKER_HOST` is not pointing to a dead socket.
 
+## Image Pull Reports a RootFS or Snapshotter Layer Mismatch
+
+An error such as `failed to unpack image on snapshotter overlayfs: mismatched
+image rootfs and manifest layers` is returned by the Docker Engine while it is
+unpacking the image. OxenDock sends the requested repository and tag through
+the Docker Engine API; it cannot repair the daemon's image store. OxenDock now
+checks both transport failures and Docker's in-stream `errorDetail` response,
+and keeps the original daemon message in the error detail.
+
+Collect `docker version`, `docker info` (especially the Engine version, OS,
+storage driver, and root directory), available disk-space information, and
+Docker Desktop diagnostics. Do not prune images or reset Docker storage until
+you have reviewed the daemon logs and protected any data that must be kept.
+The Engine's response identifies an unpack/rootfs mismatch, but does not by
+itself establish whether the underlying cause is daemon metadata, the storage
+backend, or an Engine defect.
+
+Image pulls use the Engine's default platform selection. OxenDock does not yet
+provide a platform override in the pull form.
+
+## Windows Credential Manager Reports OS Error 1312
+
+The native credential lifecycle test must run in a Windows logon session that
+Credential Manager can access. A non-interactive or restricted process may
+return `A specified logon session does not exist` (OS error 1312) from
+`CredWriteW`. OxenDock now probes the current session before reporting the
+credential store as available. The lifecycle test remains a failure when the
+session is unavailable; it is not skipped or treated as a successful test.
+Run it again under a normal interactive Windows user session to verify
+credential write, read, replace, and delete behavior.
+
 ## `oxendockd` Daemon Stuck on `CONNECTING`
 
 1. Click **Check Health** or wait a few seconds for the next IPC poll.

@@ -362,7 +362,12 @@ pub fn sparkline_chart(
 }
 
 /// Real image pull/push progress panel displaying only engine-reported layer bytes.
-pub fn progress_panel(ui: &mut egui::Ui, transfer: &ImageTransferState, on_cancel: impl FnOnce()) {
+pub fn progress_panel(
+    ui: &mut egui::Ui,
+    transfer: &ImageTransferState,
+    on_cancel: impl FnOnce(),
+    on_retry: impl FnOnce(),
+) {
     surface(ui, |ui| {
         ui.horizontal(|ui| {
             if transfer.active {
@@ -375,6 +380,12 @@ pub fn progress_panel(ui: &mut egui::Ui, transfer: &ImageTransferState, on_cance
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if transfer.active && ui.small_button("Cancel").clicked() {
                     on_cancel();
+                }
+                if !transfer.active
+                    && transfer.error.is_some()
+                    && ui.small_button("Retry").clicked()
+                {
+                    on_retry();
                 }
                 if let Some((cur, tot)) = transfer.aggregate_real_bytes() {
                     ui.label(
