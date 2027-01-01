@@ -52,7 +52,7 @@ fn structured_error_classification_provides_actionable_guidance() {
     assert!(!auth.retryable);
 
     let perm = StructuredError::classify("Connect", "Access is denied.");
-    assert_eq!(perm.title, "Permission denied");
+    assert_eq!(perm.title, "Docker Engine access denied");
     assert!(!perm.retryable);
 
     let storage = StructuredError::classify(
@@ -62,6 +62,74 @@ fn structured_error_classification_provides_actionable_guidance() {
     assert_eq!(storage.title, "Docker image storage failure");
     assert!(storage.raw_detail.contains("mismatched image rootfs"));
     assert!(storage.suggested_action.contains("Avoid pruning"));
+}
+
+#[test]
+fn docker_connection_errors_keep_pipe_permission_timeout_restart_and_api_context() {
+    use oxendock::docker::connection::StructuredError;
+
+    let missing_pipe = StructuredError::classify(
+        "Docker Engine connection",
+        "npipe:////./pipe/docker_engine: The system cannot find the file specified (os error 2)",
+    );
+    assert_eq!(missing_pipe.title, "Docker named pipe unavailable");
+    assert!(missing_pipe.retryable);
+    assert!(
+        missing_pipe
+            .suggested_action
+            .contains("Start Docker Desktop")
+    );
+    let generic_pipe_connect_error = StructuredError::classify(
+        "Docker Engine connection",
+        "npipe://./pipe/custom-engine: Error in the hyper legacy client: client error (Connect)",
+    );
+    assert_eq!(
+        generic_pipe_connect_error.title,
+        "Docker named pipe unavailable"
+    );
+
+    let denied = StructuredError::classify(
+        "Docker Engine connection",
+        "npipe:////./pipe/docker_engine: Access is denied (os error 5)",
+    );
+    assert_eq!(denied.title, "Docker Engine access denied");
+    assert!(!denied.retryable);
+
+    let timeout =
+        StructuredError::classify("Docker Engine connection", "Docker health check timed out");
+    assert_eq!(timeout.title, "Docker Engine connection timed out");
+    assert!(timeout.retryable);
+
+    let restarting = StructuredError::classify(
+        "Docker Engine connection",
+        "connection reset by peer while reading named pipe",
+    );
+    assert_eq!(restarting.title, "Docker Engine connection interrupted");
+    assert!(restarting.likely_cause.contains("restarting"));
+
+    let incompatible = StructuredError::classify(
+        "Docker Engine connection",
+        "client version 1.41 is too old. Minimum supported API version is 1.44",
+    );
+    assert_eq!(incompatible.title, "API version mismatch");
+    assert!(!incompatible.retryable);
+
+    let missing_desktop = StructuredError::classify(
+        "Docker Engine connection",
+        "Docker Desktop not installed. Install Docker Desktop or configure a reachable Docker Engine endpoint.",
+    );
+    assert_eq!(missing_desktop.title, "Docker Desktop not installed");
+    assert!(missing_desktop.suggested_action.contains("configure"));
+
+    let desktop_stopped = StructuredError::classify(
+        "Docker Engine connection",
+        "Docker Desktop is installed but the Engine is unavailable (named pipe missing or not responding).",
+    );
+    assert_eq!(
+        desktop_stopped.title,
+        "Docker Desktop installed but Engine unavailable"
+    );
+    assert!(desktop_stopped.retryable);
 }
 
 #[test]
@@ -515,6 +583,134 @@ fn bounded_log_buffer_and_timestamp_splitting() {
     assert_eq!(buf.len(), 2);
     let collected: Vec<_> = buf.iter().map(|e| e.message.as_str()).collect();
     assert_eq!(collected, vec!["line-3", "line-4"]);
+}
+
+#[test]
+fn log_buffer_enforces_line_and_byte_caps_and_shows_truncation_state() {
+    use oxendock::docker::logs::LOG_TRUNCATION_BANNER;
+
+    let mut by_lines = BoundedLogBuffer::with_limits(5_000, 8 * 1024 * 1024);
+    for i in 0..5_001 {
+        by_lines.push(LogEntry {
+            stream: LogStream::StdOut,
+            timestamp: None,
+            message: format!("{i}"),
+        });
+    }
+    assert_eq!(by_lines.len(), 5_000);
+    assert!(by_lines.is_truncated());
+    assert_eq!(by_lines.iter().next().unwrap().message, "1");
+    assert!(LOG_TRUNCATION_BANNER.contains("older logs truncated"));
+
+    let mut by_bytes = BoundedLogBuffer::with_limits(5_000, 2 * 1024 * 1024);
+    let message = "x".repeat(1024 * 1024);
+    for _ in 0..3 {
+        by_bytes.push(LogEntry {
+            stream: LogStream::StdErr,
+            timestamp: Some("2026-12-28T04:10:00Z".into()),
+            message: message.clone(),
+        });
+    }
+    assert_eq!(by_bytes.len(), 1);
+    assert!(by_bytes.is_truncated());
+
+    let mut oversized = BoundedLogBuffer::with_limits(5_000, 8);
+    oversized.push(LogEntry {
+        stream: LogStream::Console,
+        timestamp: None,
+        message: "kept".into(),
+    });
+    oversized.push(LogEntry {
+        stream: LogStream::Console,
+        timestamp: None,
+        message: "message exceeds cap".into(),
+    });
+    assert_eq!(oversized.len(), 1);
+    assert_eq!(oversized.iter().next().unwrap().message, "kept");
+    assert!(oversized.is_truncated());
+    oversized.clear();
+    assert!(!oversized.is_truncated());
+}
+
+#[test]
+fn log_reconnect_policy_backoff_exhaustion_and_resume_reset_are_deterministic() {
+    use oxendock::docker::logs::{LogReconnectPolicy, LogRecoveryOutcome};
+    use std::time::Duration;
+
+    let mut policy = LogReconnectPolicy::default();
+    assert_eq!(
+        (0..5).map(|_| policy.next_delay()).collect::<Vec<_>>(),
+        vec![
+            Some(Duration::from_secs(2)),
+            Some(Duration::from_secs(4)),
+            Some(Duration::from_secs(8)),
+            Some(Duration::from_secs(16)),
+            Some(Duration::from_secs(30)),
+        ]
+    );
+    assert_eq!(policy.next_delay(), None);
+    assert_eq!(
+        LogRecoveryOutcome::ManualRefreshRequired.diagnostic_fields(),
+        (false, true)
+    );
+    policy.stream_resumed();
+    assert_eq!(policy.next_delay(), Some(Duration::from_secs(2)));
+    assert_eq!(
+        LogRecoveryOutcome::AutoResumed.diagnostic_fields(),
+        (true, false)
+    );
+}
+
+#[test]
+fn rfc3339_log_cursor_handles_fractional_seconds_and_offsets() {
+    use oxendock::docker::logs::rfc3339_unix_seconds;
+
+    let utc = rfc3339_unix_seconds("2026-12-28T04:10:00.123456789Z").unwrap();
+    assert_eq!(
+        utc,
+        rfc3339_unix_seconds("2026-12-28T06:10:00+02:00").unwrap()
+    );
+    assert_eq!(
+        utc,
+        rfc3339_unix_seconds("2026-12-28T02:10:00-02:00").unwrap()
+    );
+    assert!(rfc3339_unix_seconds("not-a-timestamp").is_none());
+}
+
+#[test]
+fn resumed_log_stream_filters_entries_replayed_from_timestamp_cursor() {
+    use oxendock::docker::logs::LogResumeDeduplicator;
+
+    let previous = LogEntry {
+        stream: LogStream::StdOut,
+        timestamp: Some("2026-12-28T04:10:00.123Z".into()),
+        message: "already shown".into(),
+    };
+    let fresh = LogEntry {
+        stream: LogStream::StdOut,
+        timestamp: Some("2026-12-28T04:10:01.123Z".into()),
+        message: "new output".into(),
+    };
+    let mut dedupe = LogResumeDeduplicator::default();
+    dedupe.observe([previous.clone()]);
+    dedupe.begin_resume();
+    let replay_chunk = dedupe.filter_resumed([previous]);
+    assert!(replay_chunk.is_empty());
+    assert!(dedupe.is_resuming());
+    let visible = dedupe.filter_resumed([fresh.clone()]);
+    assert_eq!(visible, vec![fresh]);
+    assert!(!dedupe.is_resuming());
+}
+
+#[test]
+fn terminal_resize_dimensions_are_clamped_for_bollard_resize_exec() {
+    let options = oxendock::docker::exec::resize_options(132, 43);
+    assert_eq!(options.width, 132);
+    assert_eq!(options.height, 43);
+
+    let minimum = oxendock::docker::exec::resize_options(0, 0);
+    assert_eq!(minimum.width, 20);
+    assert_eq!(minimum.height, 10);
 }
 
 #[test]

@@ -15,6 +15,13 @@ pub fn default_shell_candidates() -> &'static [&'static str] {
     &["/bin/sh", "/bin/bash", "sh", "powershell.exe", "cmd.exe"]
 }
 
+pub fn resize_options(cols: u16, rows: u16) -> ResizeExecOptions {
+    ResizeExecOptions {
+        height: rows.max(10),
+        width: cols.max(20),
+    }
+}
+
 /// Start an interactive exec session inside a running container.
 pub async fn start_interactive_exec(
     client: &Docker,
@@ -70,13 +77,7 @@ pub async fn start_interactive_exec(
         match client.start_exec(&created.id, Some(start_opts)).await {
             Ok(StartExecResults::Attached { output, mut input }) => {
                 let _ = client
-                    .resize_exec(
-                        &created.id,
-                        ResizeExecOptions {
-                            height: rows.max(10),
-                            width: cols.max(20),
-                        },
-                    )
+                    .resize_exec(&created.id, resize_options(cols, rows))
                     .await;
 
                 let (stdin_tx, mut stdin_rx) = mpsc::channel::<Vec<u8>>(64);
@@ -132,13 +133,7 @@ pub async fn resize_exec_session(
     rows: u16,
 ) -> Result<(), String> {
     client
-        .resize_exec(
-            exec_id,
-            ResizeExecOptions {
-                height: rows.max(10),
-                width: cols.max(20),
-            },
-        )
+        .resize_exec(exec_id, resize_options(cols, rows))
         .await
         .map_err(|e| e.to_string())
 }
