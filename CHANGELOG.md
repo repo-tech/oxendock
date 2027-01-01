@@ -1,4 +1,25 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # Changelog
+
+## [Unreleased]
+
+### Added
+- Bounded per-container log history with truncation status and replay filtering.
+- Runtime-managed Engine recovery and generation-aware log subscriptions.
+
+### Changed
+- Terminal sessions are invalidated after Engine replacement; PTY dimensions follow the terminal panel.
+
+### Fixed
+- Reject stale log and exec output and await owned workers during shutdown.
+
+### Verification
+- Offline GNU workspace checks pass. Live Docker Desktop restart recovery remains unverified because the Engine was unavailable during validation.
 
 ## [0.3.2] - 2026-12-30
 

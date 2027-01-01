@@ -1,16 +1,23 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # Security Policy
 
 ## Supported Versions
 
 | Version | Supported | Notes |
 |---------|-----------|-------|
-| 0.2.0 | :white_check_mark: | Latest published release |
+| 0.3.2 | :white_check_mark: | Current repository version; verify release artifacts on GitHub Releases |
 
-Version 0.3.0 is a release candidate under validation and is not published yet.
+Older versions may not receive fixes. Live Docker Desktop recovery for the
+current source has not yet been verified in this environment.
 
 ## Reporting Vulnerabilities
 
-Please report security vulnerabilities via GitHub Issues with the `security` label.
+Please use GitHub's [private vulnerability reporting page](https://github.com/repo-tech/oxendock/security/advisories/new) when available. Do not post credentials, exploit details, or unredacted logs in a public issue. If private reporting is unavailable, contact the maintainer through an official repository channel before sharing technical details publicly.
 
 ### What to Include
 
