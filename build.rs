@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icon = "assets/branding/oxendock-icon.ico";

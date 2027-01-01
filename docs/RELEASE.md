@@ -1,3 +1,9 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # OxenDock Release Guide
 
 ## Release Workflow
@@ -103,8 +109,11 @@ git ls-remote --tags origin "v0.x.x"
 
 ### Current Release Status
 
-- Source version `0.3.0` is a release candidate; it is not tagged or published.
-- Latest published version is `v0.2.0`.
+- Repository source version is `0.3.2`; the repository contains tag `v0.3.2`.
+- Verify the GitHub Releases page for published artifacts; a repository tag alone
+  does not prove that an installer or binary is published.
+- Docker Desktop restart recovery is not verified against a live Engine in the
+  current environment.
 - A live Docker Engine test is required; integration tests explicitly skip when
   no daemon is reachable.
 - Linux/macOS native package and installation validation remain pending.
@@ -116,7 +125,7 @@ This project follows Semantic Versioning (MAJOR.MINOR.PATCH):
 
 - **0.1.0**: Alpha — Foundation release
 - **0.2.0**: Beta — Container engine integration
-- **0.3.0**: Release Candidate — current source target; release gates pending
+- **0.3.2**: Current repository version; release readiness still depends on the gates below
 - **1.0.0**: Stable — Full feature set
 
 ### Version Consistency
@@ -129,9 +138,8 @@ At release time these must match:
 - CHANGELOG.md release entry
 - README source version and published-release references
 
-Before publication, the source may carry the next candidate version while the
-latest published tag and installer manifest continue to refer to the previous
-release.
+Before publication, confirm that source metadata, tag, changelog, and actual
+release artifacts agree. A tag does not establish that an artifact was published.
 ## Rollback Procedure
 
 If a release causes issues:

@@ -1,3 +1,7 @@
+# Copyright © 2026-2027 OxenDock
+# Created by Himanshu Gupta (Repo-Tech).
+# All rights reserved except as permitted by the MIT License.
+
 [package]
 name = "oxendock"
 version = "0.3.2"
@@ -51,7 +55,6 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 # Error handling
 anyhow = "1.0"
-thiserror = "1.0"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

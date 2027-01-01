@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Application-wide constants.
 //!
 //! Kept free of implementation logic so values can be audited in one place.
@@ -19,7 +23,8 @@ pub const TOPBAR_HEIGHT: f32 = 48.0;
 // Bounded runtime / UI ring-buffer limits.
 pub const COMMAND_CHANNEL_CAP: usize = 128;
 pub const EVENT_CHANNEL_CAP: usize = 256;
-pub const MAX_LOG_LINES: usize = 2_000;
+pub const MAX_LOG_LINES: usize = 5_000;
+pub const MAX_LOG_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_EXEC_OUTPUT_BYTES: usize = 256 * 1024;
 pub const MAX_ACTIVITY_ENTRIES: usize = 100;
 pub const MAX_NOTIFICATIONS: usize = 25;

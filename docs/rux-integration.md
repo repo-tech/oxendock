@@ -1,3 +1,9 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # Rux Integration Specification (Future Work)
 
 > **Status: NOT IMPLEMENTED — Design Contract Only**
@@ -12,7 +18,7 @@ real backend integration begins.
 
 ## Current OxenDock Boundary
 
-OxenDock v0.3.0 manages an existing Docker Engine through Bollard 0.22
+OxenDock v0.3.2 manages an existing Docker Engine through Bollard 0.22
 (`src/docker/`). The `oxendockd` daemon (`src/daemon/`) provides a local
 versioned JSON IPC foundation over Windows named pipes and Linux Unix sockets —
 it is **not** an OCI runtime.
@@ -20,7 +26,7 @@ it is **not** an OCI runtime.
 When Rux is ready, OxenDock intends to support two honest backends behind a
 single typed runtime layer in `src/runtime/`:
 
-- **Docker Engine backend** (existing, verified via Bollard 0.22)
+- **Docker Engine backend** (implemented via Bollard 0.22; live restart recovery remains unverified)
 - **Rux backend** (future, enabled only after real end-to-end verification)
 
 ## 1. Runtime Discovery Requirements

@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Application commands and events exchanged between UI and background runtime.
 
 use crate::ai::{AiProfile, providers::AiReply};
@@ -18,6 +22,8 @@ pub enum Command {
     // System & daemon
     RefreshSystemInformation,
     ConnectDocker,
+    /// Automatic recovery request; the runtime applies its shared retry gate.
+    ReconnectDocker,
     PingDocker,
     FetchEngineMetadata,
     FetchDockerStorage,
@@ -46,6 +52,7 @@ pub enum Command {
     // Container logs (streaming + cancellation)
     StreamLogs(String),
     StopLogStream,
+    ContainerLogContainerStopped(String),
 
     // Container interactive exec terminal
     StartExecSession {
@@ -143,6 +150,7 @@ pub enum Event {
     AllDisksUpdated(Vec<DiskInfo>),
     HostMetricsUpdated(HostMetricsSnapshot),
     EngineConnectionChanged(EngineStatus),
+    EngineConnectionGeneration(u64),
     EngineMetadataUpdated(Box<EngineMetadata>),
     DockerStorageUpdated(DockerStorageSummary),
     DaemonConnectionChanged(crate::daemon::transport::DaemonStatus),
@@ -168,8 +176,18 @@ pub enum Event {
     ContainerProgress(String, String),
 
     // Logs
-    ContainerLogBatch(Vec<LogEntry>),
-    ContainerLogStreamState(bool),
+    ContainerLogBatch {
+        container_id: String,
+        subscription_id: u64,
+        engine_generation: u64,
+        entries: Vec<LogEntry>,
+    },
+    ContainerLogStreamState {
+        container_id: String,
+        subscription_id: u64,
+        engine_generation: u64,
+        status: LogStreamStatus,
+    },
 
     // Interactive exec terminal
     ExecStarted {
@@ -177,8 +195,12 @@ pub enum Event {
         exec_id: String,
         shell: String,
     },
-    ExecOutput(String),
+    ExecOutput {
+        exec_id: String,
+        text: String,
+    },
     ExecExited {
+        exec_id: Option<String>,
         exit_code: Option<i64>,
         error: Option<String>,
     },
@@ -250,6 +272,17 @@ pub enum Event {
     AiConnectionResult(Result<String, String>),
     AiChatChunk(String),
     AiChatResult(Result<AiReply, String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogStreamStatus {
+    Starting,
+    Reconnecting,
+    Active,
+    ManualRefreshRequired,
+    CapacityReached,
+    ContainerUnavailable(String),
+    Stopped,
 }
 
 impl From<DiskInfo> for Event {

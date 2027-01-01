@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Core application state.
 //!
 //! Holds navigation, bounded ring buffers, live Docker inventories, host
@@ -549,6 +553,10 @@ pub struct AppState {
     // Container logs (bounded live buffer)
     pub container_logs: BoundedLogBuffer,
     pub log_streaming: bool,
+    pub log_reconnecting: bool,
+    pub log_manual_refresh_required: bool,
+    pub log_subscription_id: Option<u64>,
+    pub log_engine_generation: u64,
     pub log_paused: bool,
     pub log_auto_scroll: bool,
     pub log_show_timestamps: bool,
@@ -735,6 +743,10 @@ impl AppState {
             force_remove_container: false,
             container_logs: BoundedLogBuffer::new(constants::MAX_LOG_LINES),
             log_streaming: false,
+            log_reconnecting: false,
+            log_manual_refresh_required: false,
+            log_subscription_id: None,
+            log_engine_generation: 0,
             log_paused: false,
             log_auto_scroll: true,
             log_show_timestamps: true,

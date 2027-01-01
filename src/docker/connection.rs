@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Engine transport abstraction, endpoint normalization, metadata, and structured errors.
 
 use serde::{Deserialize, Serialize};
@@ -218,7 +222,95 @@ pub struct StructuredError {
 impl StructuredError {
     pub fn classify(context: &str, detail: &str) -> Self {
         let lower = detail.to_lowercase();
-        if lower.contains("pipe")
+        if lower.contains("api version")
+            || lower.contains("client version")
+            || lower.contains("minimum supported api")
+        {
+            Self {
+                title: "API version mismatch".into(),
+                what_happened: format!("{context}: incompatible Docker API version."),
+                likely_cause:
+                    "The Docker Engine API version is incompatible with this Bollard client."
+                        .into(),
+                suggested_action:
+                    "Update Docker Desktop / Docker Engine or use an OxenDock build compatible with that Engine version.".into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("permission denied")
+            || lower.contains("access is denied")
+            || lower.contains("error 5")
+        {
+            Self {
+                title: "Docker Engine access denied".into(),
+                what_happened: format!("{context}: Windows denied access to the Docker endpoint."),
+                likely_cause:
+                    "The current Windows logon may not have access to the Docker named pipe.".into(),
+                suggested_action:
+                    "Check Docker Desktop is running and that this Windows user belongs to the docker-users group; then sign out and back in if membership changed.".into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("timeout") || lower.contains("timed out") {
+            Self {
+                title: "Docker Engine connection timed out".into(),
+                what_happened: format!("{context}: Docker did not answer the health check before its deadline."),
+                likely_cause:
+                    "Docker Desktop may still be starting, the Engine may be overloaded, or the endpoint may be unreachable.".into(),
+                suggested_action:
+                    "Wait for Docker Desktop to finish starting, verify its Engine status, and retry.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("broken pipe")
+            || lower.contains("connection reset")
+            || lower.contains("forcibly closed")
+            || lower.contains("unexpected eof")
+        {
+            Self {
+                title: "Docker Engine connection interrupted".into(),
+                what_happened: format!("{context}: the Docker connection closed while a request was active."),
+                likely_cause:
+                    "Docker Desktop or its Engine may be restarting, or the transport was interrupted.".into(),
+                suggested_action:
+                    "Wait for Docker Desktop to return to a running state. OxenDock will retry the Engine connection; refresh the affected operation if needed.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("docker desktop not installed") {
+            Self {
+                title: "Docker Desktop not installed".into(),
+                what_happened: format!("{context}: no Docker Desktop installation was found."),
+                likely_cause:
+                    "OxenDock uses an existing Docker Engine and does not bundle one.".into(),
+                suggested_action:
+                    "Install Docker Desktop, or configure a reachable Docker Engine endpoint in Settings.".into(),
+                retryable: false,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("docker desktop is installed but the engine is unavailable") {
+            Self {
+                title: "Docker Desktop installed but Engine unavailable".into(),
+                what_happened: format!("{context}: Docker Desktop is present, but its Engine did not answer."),
+                likely_cause:
+                    "Docker Desktop may still be starting, switching container modes, or recovering its Engine.".into(),
+                suggested_action:
+                    "Open Docker Desktop, wait until it reports Engine running, and retry the connection.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("npipe") {
+            Self {
+                title: "Docker named pipe unavailable".into(),
+                what_happened: format!("{context}: the configured Windows Docker named pipe is unavailable."),
+                likely_cause:
+                    "Docker Desktop may be stopped or still starting, or the selected Engine pipe may not exist.".into(),
+                suggested_action:
+                    "Start Docker Desktop and wait for its Engine to become ready. If using another Engine, set its endpoint in OxenDock Settings.".into(),
+                retryable: true,
+                raw_detail: detail.to_string(),
+            }
+        } else if lower.contains("pipe")
             || lower.contains("no such file or directory")
             || lower.contains("hyper legacy")
             || lower.contains("engine is unavailable")
@@ -234,19 +326,6 @@ impl StructuredError {
                     "Start Docker Desktop (or your Docker service), wait until it finishes initializing, then retry."
                         .into(),
                 retryable: true,
-                raw_detail: detail.to_string(),
-            }
-        } else if lower.contains("permission denied") || lower.contains("access is denied") {
-            Self {
-                title: "Permission denied".into(),
-                what_happened: format!("{context}: access to the Docker Engine was denied."),
-                likely_cause:
-                    "The current user does not have permission to access the Docker pipe or socket."
-                        .into(),
-                suggested_action:
-                    "Check that your user belongs to the docker-users (Windows) or docker (Linux) group, or run Docker Desktop."
-                        .into(),
-                retryable: false,
                 raw_detail: detail.to_string(),
             }
         } else if lower.contains("429")
@@ -323,18 +402,6 @@ impl StructuredError {
                 suggested_action:
                     "Use 'Browse Folder' to select an existing host directory and verify Docker Desktop file sharing."
                         .into(),
-                retryable: false,
-                raw_detail: detail.to_string(),
-            }
-        } else if lower.contains("api version") || lower.contains("client version") {
-            Self {
-                title: "API version mismatch".into(),
-                what_happened: format!("{context}: incompatible Docker API version."),
-                likely_cause:
-                    "The Docker Engine is older or newer than the API version negotiated by the client."
-                        .into(),
-                suggested_action: "Update Docker Desktop / Docker Engine or check engine compatibility."
-                    .into(),
                 retryable: false,
                 raw_detail: detail.to_string(),
             }

@@ -1,3 +1,9 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # Engineering Readiness Checklist
 
 This checklist tracks the broader feature-completeness, security, reliability,
@@ -54,6 +60,24 @@ substitute for validating the current working tree.
       30-second warm-up, with 87.0 MiB working set and 37.3 MiB private bytes at
       the end of that sample. A separate sample measured 18.71% CPU, so this is
       not yet a stable benchmark.
+
+## Performance Measurement Notes
+
+- The Windows x86-64 release executable measured 8,526,336 bytes (8.13 MiB).
+- The recorded 1.27-second startup is a single process launch measured until a
+  nonzero main-window handle appeared. It predates the latest AI stream-parser
+  changes.
+- The recorded working set and private-memory values (87.0 MiB and 37.3 MiB)
+  came from the end of a repeated 30-second idle sample, also before the latest
+  parser changes.
+- Idle CPU was 0.56% across six 5-second intervals after a 30-second warm-up;
+  a separate sample measured 18.71%. These readings vary and are not yet a
+  stable benchmark.
+- No comparable prior-source baseline exists. Earlier 5.13 MB / 14-test figures
+  were measured on a different source revision and are not comparable.
+- UI responsiveness and memory during a repeatable AI streaming workload have
+  not been measured. Repeat measurements against the current binary before
+  making performance comparisons.
 
 ## In Progress / Not Yet Verified
 

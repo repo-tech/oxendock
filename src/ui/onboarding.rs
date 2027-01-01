@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! First-run Welcome & Setup Onboarding screen.
 //!
 //! Lets new users pick a visual theme with live color previews, verify Docker
