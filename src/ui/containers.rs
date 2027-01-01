@@ -833,9 +833,22 @@ fn render_tab_terminal(
         .rounding(egui::Rounding::same(theme::RADIUS_SM))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
+            let available = ui.available_size();
+            let font = egui::FontId::monospace(11.5);
+            let char_width = ui.fonts(|fonts| fonts.glyph_width(&font, 'W')).max(1.0);
+            let line_height = ui.fonts(|fonts| fonts.row_height(&font)).max(1.0);
+            let cols = ((available.x / char_width).floor() as u16).clamp(20, 500);
+            let rows = ((available.y / line_height).floor() as u16).clamp(10, 200);
+            if (cols, rows) != (state.terminal.cols, state.terminal.rows) {
+                state.terminal.cols = cols;
+                state.terminal.rows = rows;
+                if state.terminal.active {
+                    let _ = command_tx.try_send(Command::ResizeExec { cols, rows });
+                }
+            }
             egui::ScrollArea::vertical()
                 .id_salt("container-terminal-scroll")
-                .max_height(260.0)
+                .max_height(available.y)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
