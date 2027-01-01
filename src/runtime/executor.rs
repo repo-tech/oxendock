@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Background Tokio runtime and bounded command/event loop.
 //!
 //! Owns the single shared Tokio executor, keeps all Docker/daemon/Compose/sysinfo
@@ -12,9 +16,11 @@ use crate::constants::{COMMAND_CHANNEL_CAP, EVENT_CHANNEL_CAP};
 use crate::daemon::{DaemonClient, DaemonConfig, DaemonStatus};
 use crate::docker::connection::StructuredError;
 use crate::docker::images::ImageLayerProgress;
-use crate::docker::logs::LogEntry;
+use crate::docker::logs::{
+    LogEntry, LogReconnectPolicy, LogRecoveryOutcome, LogResumeDeduplicator, rfc3339_unix_seconds,
+};
 use crate::docker::{DockerService, compose, containers, exec, images, networks, volumes};
-use crate::runtime::events::{Command, Event};
+use crate::runtime::events::{Command, Event, LogStreamStatus};
 use crate::state::app_state::{ActivityEntry, EngineStatus, current_clock_hms};
 use crate::state::settings::Settings;
 use crate::system::SystemMonitor;
@@ -22,9 +28,13 @@ use bollard::query_parameters::{
     CreateImageOptionsBuilder, LogsOptionsBuilder, PushImageOptionsBuilder,
 };
 use futures_util::StreamExt;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
-use tokio::task::{AbortHandle, JoinHandle};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+
+const MAX_ACTIVE_LOG_STREAMS: usize = 8;
 
 /// Try to send an event on the bounded event channel without deadlocking.
 fn emit(tx: &mpsc::Sender<Event>, event: Event) {
@@ -89,15 +99,198 @@ async fn stop_ai_prompt_task(
     }
 }
 
+async fn wait_for_engine_replacement(
+    connection: &mut watch::Receiver<EngineConnectionSnapshot>,
+    command_tx: &mpsc::Sender<Command>,
+    after_generation: u64,
+) -> Option<Option<DockerService>> {
+    let current = connection.borrow().clone();
+    if current.shutting_down {
+        return None;
+    }
+    if current.generation > after_generation
+        && let Some(service) = current.service
+    {
+        return Some(Some(service));
+    }
+    if command_tx.send(Command::ReconnectDocker).await.is_err() {
+        return None;
+    }
+    loop {
+        if connection.changed().await.is_err() {
+            return None;
+        }
+        let current = connection.borrow().clone();
+        if current.shutting_down {
+            return None;
+        }
+        if current.generation >= after_generation {
+            return Some(current.service);
+        }
+    }
+}
+
+fn emit_log_status(
+    tx: &mpsc::Sender<Event>,
+    container_id: &str,
+    subscription_id: u64,
+    engine_generation: u64,
+    status: LogStreamStatus,
+) {
+    emit(
+        tx,
+        Event::ContainerLogStreamState {
+            container_id: container_id.to_owned(),
+            subscription_id,
+            engine_generation,
+            status,
+        },
+    );
+}
+
+fn publish_connection(
+    connection: &watch::Sender<EngineConnectionSnapshot>,
+    events: &mpsc::Sender<Event>,
+    snapshot: EngineConnectionSnapshot,
+) {
+    let generation = snapshot.generation;
+    connection.send_replace(snapshot);
+    emit(events, Event::EngineConnectionGeneration(generation));
+}
+
+fn emit_log_batch_if_current(
+    tx: &mpsc::Sender<Event>,
+    connection: &watch::Receiver<EngineConnectionSnapshot>,
+    container_id: &str,
+    subscription_id: u64,
+    engine_generation: u64,
+    entries: Vec<LogEntry>,
+) {
+    let current = connection.borrow();
+    if !current.shutting_down && current.generation == engine_generation && !entries.is_empty() {
+        emit(
+            tx,
+            Event::ContainerLogBatch {
+                container_id: container_id.to_owned(),
+                subscription_id,
+                engine_generation,
+                entries,
+            },
+        );
+    }
+}
+
+fn is_missing_container_error(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("no such container")
+        || error.contains("container not found")
+        || error.contains("404 page not found")
+}
+
+fn is_log_stream_container_running(
+    status: Option<bollard::models::ContainerStateStatusEnum>,
+) -> bool {
+    status == Some(bollard::models::ContainerStateStatusEnum::RUNNING)
+}
+
 fn format_reclaimed(bytes: i64) -> String {
     crate::system::disk::format_bytes(bytes.max(0) as u64)
+}
+
+async fn invalidate_active_exec(active_exec: &mut Option<ActiveExec>, tx: &mpsc::Sender<Event>) {
+    if let Some(exec) = active_exec.take() {
+        let was_running = !exec.task.is_finished();
+        exec.task.abort();
+        let _ = exec.task.await;
+        exec.resize_task.abort();
+        let _ = exec.resize_task.await;
+        if was_running {
+            emit(
+                tx,
+                Event::ExecExited {
+                    exec_id: Some(exec.exec_id),
+                    exit_code: None,
+                    error: Some(
+                        "Docker Engine connection changed; start a new terminal session.".into(),
+                    ),
+                },
+            );
+        }
+    }
 }
 
 /// Active exec session handle held by the command loop.
 struct ActiveExec {
     exec_id: String,
     stdin_tx: mpsc::Sender<Vec<u8>>,
-    abort: AbortHandle,
+    task: JoinHandle<()>,
+    resize_tx: watch::Sender<(u16, u16)>,
+    resize_task: JoinHandle<()>,
+}
+
+struct LogStreamTask {
+    subscription_id: u64,
+    task: JoinHandle<()>,
+}
+
+struct ActiveTransfer {
+    cancel: tokio::sync::oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+async fn stop_transfer(transfer: &mut Option<ActiveTransfer>) {
+    if let Some(transfer) = transfer.take() {
+        let _ = transfer.cancel.send(());
+        let _ = transfer.task.await;
+    }
+}
+
+async fn stop_log_streams(streams: &mut HashMap<String, LogStreamTask>) {
+    for (_, stream) in streams.drain() {
+        stream.task.abort();
+        let _ = stream.task.await;
+    }
+}
+
+/// Published by the command actor so long-lived operations can wait for the
+/// authoritative connection instead of constructing their own Docker clients.
+#[derive(Clone)]
+struct EngineConnectionSnapshot {
+    generation: u64,
+    service: Option<DockerService>,
+    shutting_down: bool,
+}
+
+#[derive(Debug)]
+struct ReconnectBackoff {
+    failures: u32,
+    next_allowed: Instant,
+}
+
+impl Default for ReconnectBackoff {
+    fn default() -> Self {
+        Self {
+            failures: 0,
+            next_allowed: Instant::now(),
+        }
+    }
+}
+
+impl ReconnectBackoff {
+    fn can_start(&self, now: Instant) -> bool {
+        now >= self.next_allowed
+    }
+
+    fn failed(&mut self, now: Instant) {
+        let delay_secs = (1u64 << self.failures.saturating_add(1).min(5)).min(30);
+        self.failures = self.failures.saturating_add(1);
+        self.next_allowed = now + Duration::from_secs(delay_secs);
+    }
+
+    fn succeeded(&mut self, now: Instant) {
+        self.failures = 0;
+        self.next_allowed = now;
+    }
 }
 
 /// The application background runtime.
@@ -106,6 +299,7 @@ pub struct Runtime {
     command_tx: mpsc::Sender<Command>,
     #[allow(dead_code)]
     event_tx: mpsc::Sender<Event>,
+    shutdown_ack: watch::Receiver<bool>,
 }
 
 impl Runtime {
@@ -119,14 +313,28 @@ impl Runtime {
 
         let (command_tx, command_rx) = mpsc::channel::<Command>(COMMAND_CHANNEL_CAP);
         let (event_tx, event_rx) = mpsc::channel::<Event>(EVENT_CHANNEL_CAP);
+        let (connection_tx, connection_rx) = watch::channel(EngineConnectionSnapshot {
+            generation: 0,
+            service: None,
+            shutting_down: false,
+        });
+        let (shutdown_tx, shutdown_ack) = watch::channel(false);
 
         let rt = Self {
             inner,
             command_tx,
             event_tx: event_tx.clone(),
+            shutdown_ack,
         };
 
-        rt.spawn_command_loop(command_rx, event_tx);
+        rt.spawn_command_loop(
+            command_rx,
+            event_tx,
+            rt.command_tx.clone(),
+            connection_tx,
+            connection_rx,
+            shutdown_tx,
+        );
 
         Ok((rt, event_rx))
     }
@@ -152,25 +360,45 @@ impl Runtime {
 
     /// Gracefully shut down the runtime and wait for background tasks to finish.
     pub fn shutdown(self) {
-        let _ = self.command_tx.try_send(Command::Shutdown);
-        drop(self.inner);
+        let Self {
+            inner,
+            command_tx,
+            mut shutdown_ack,
+            ..
+        } = self;
+        inner.block_on(async move {
+            if command_tx.send(Command::Shutdown).await.is_ok() {
+                while !*shutdown_ack.borrow() {
+                    if shutdown_ack.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        drop(inner);
     }
 
     fn spawn_command_loop(
         &self,
         mut command_rx: mpsc::Receiver<Command>,
         event_tx: mpsc::Sender<Event>,
+        command_tx: mpsc::Sender<Command>,
+        connection_tx: watch::Sender<EngineConnectionSnapshot>,
+        connection_rx: watch::Receiver<EngineConnectionSnapshot>,
+        shutdown_tx: watch::Sender<bool>,
     ) {
         self.inner.spawn(async move {
             let mut docker: Option<DockerService> = None;
             let mut daemon_os_type = String::from("linux");
             let mut compose_env = compose::ComposeEnvironment::default();
-            let mut log_abort: Option<AbortHandle> = None;
-            let mut transfer_cancel: Option<tokio::sync::oneshot::Sender<()>> = None;
-            let mut events_abort: Option<AbortHandle> = None;
+            let mut log_streams: HashMap<String, LogStreamTask> = HashMap::new();
+            let mut next_log_subscription_id = 0u64;
+            let mut transfer: Option<ActiveTransfer> = None;
+            let mut events_task: Option<JoinHandle<()>> = None;
             let mut ai_task: Option<JoinHandle<Result<crate::ai::providers::AiReply, String>>> =
                 None;
             let mut active_exec: Option<ActiveExec> = None;
+            let mut reconnect_backoff = ReconnectBackoff::default();
             let monitor = Arc::new(Mutex::new(SystemMonitor::new()));
 
             loop {
@@ -181,21 +409,32 @@ impl Runtime {
                 };
                 match cmd {
                     Command::Shutdown => {
-                        if let Some(h) = log_abort.take() {
-                            h.abort();
-                        }
-                        if let Some(cancel) = transfer_cancel.take() {
-                            let _ = cancel.send(());
-                        }
-                        if let Some(h) = events_abort.take() {
-                            h.abort();
+                        stop_log_streams(&mut log_streams).await;
+                        stop_transfer(&mut transfer).await;
+                        if let Some(task) = events_task.take() {
+                            task.abort();
+                            let _ = task.await;
                         }
                         if let Some(task) = ai_task.take() {
                             stop_ai_prompt_task(task, &event_tx, false).await;
                         }
                         if let Some(ex) = active_exec.take() {
-                            ex.abort.abort();
+                            ex.task.abort();
+                            ex.resize_task.abort();
+                            let _ = ex.task.await;
+                            let _ = ex.resize_task.await;
                         }
+                        let generation = connection_tx.borrow().generation.wrapping_add(1);
+                        publish_connection(
+                            &connection_tx,
+                            &event_tx,
+                            EngineConnectionSnapshot {
+                                generation,
+                                service: None,
+                                shutting_down: true,
+                            },
+                        );
+                        shutdown_tx.send_replace(true);
                         break;
                     }
                     Command::RefreshSystemInformation => {
@@ -337,12 +576,56 @@ impl Runtime {
                             }
                         }
                     }
-                    Command::ConnectDocker => {
+                    cmd @ (Command::ConnectDocker | Command::ReconnectDocker) => {
+                        let automatic = matches!(&cmd, Command::ReconnectDocker);
+                        if automatic && !reconnect_backoff.can_start(Instant::now()) {
+                            let generation =
+                                connection_tx.borrow().generation.wrapping_add(1);
+                            publish_connection(
+                                &connection_tx,
+                                &event_tx,
+                                EngineConnectionSnapshot {
+                                    generation,
+                                    service: None,
+                                    shutting_down: false,
+                                },
+                            );
+                            continue;
+                        }
+                        if let Some(service) = docker.as_ref()
+                            && service.health_check().await.is_ok()
+                        {
+                            reconnect_backoff.succeeded(Instant::now());
+                            connection_tx.send_replace(connection_rx.borrow().clone());
+                            if automatic {
+                                continue;
+                            }
+                            emit(
+                                &event_tx,
+                                Event::EngineConnectionChanged(EngineStatus::Connected),
+                            );
+                            continue;
+                        }
+                        let had_connection = docker.take().is_some();
+                        if had_connection {
+                            invalidate_active_exec(&mut active_exec, &event_tx).await;
+                        }
+                        let generation = connection_tx.borrow().generation.wrapping_add(1);
+                        publish_connection(
+                            &connection_tx,
+                            &event_tx,
+                            EngineConnectionSnapshot {
+                                generation,
+                                service: None,
+                                shutting_down: false,
+                            },
+                        );
                         emit(&event_tx, Event::EngineConnectionChanged(EngineStatus::Connecting));
                         let custom_ep = Settings::load().docker_endpoint;
                         let ep_opt = (!custom_ep.trim().is_empty()).then_some(custom_ep.as_str());
                         match DockerService::connect_with_health_endpoint(ep_opt).await {
                             Ok(service) => {
+                                reconnect_backoff.succeeded(Instant::now());
                                 emit(
                                     &event_tx,
                                     Event::EngineConnectionChanged(EngineStatus::Connected),
@@ -363,17 +646,32 @@ impl Runtime {
                                 });
 
                                 // Restart Docker Engine event watcher.
-                                if let Some(h) = events_abort.take() {
-                                    h.abort();
+                                if let Some(task) = events_task.take() {
+                                    task.abort();
+                                    let _ = task.await;
                                 }
-                                events_abort =
-                                    Some(spawn_docker_events_stream(service.clone(), event_tx.clone()));
+                                events_task = Some(spawn_docker_events_stream(
+                                    service.clone(),
+                                    event_tx.clone(),
+                                    command_tx.clone(),
+                                ));
 
                                 // Refresh inventories cleanly on connection.
                                 spawn_refresh_inventories(service.clone(), event_tx.clone());
-                                docker = Some(service);
+                                docker = Some(service.clone());
+                                let generation = connection_tx.borrow().generation.wrapping_add(1);
+                                publish_connection(
+                                    &connection_tx,
+                                    &event_tx,
+                                    EngineConnectionSnapshot {
+                                        generation,
+                                        service: Some(service),
+                                        shutting_down: false,
+                                    },
+                                );
                             }
                             Err(err) => {
+                                reconnect_backoff.failed(Instant::now());
                                 let structured = StructuredError::classify(
                                     "Docker Engine connection",
                                     &err.to_string(),
@@ -386,6 +684,16 @@ impl Runtime {
                                 );
                                 emit(&event_tx, Event::StructuredError(structured));
                                 docker = None;
+                                let generation = connection_tx.borrow().generation.wrapping_add(1);
+                                publish_connection(
+                                    &connection_tx,
+                                    &event_tx,
+                                    EngineConnectionSnapshot {
+                                        generation,
+                                        service: None,
+                                        shutting_down: false,
+                                    },
+                                );
                             }
                         }
                     }
@@ -408,6 +716,17 @@ impl Runtime {
                                         )),
                                     );
                                     docker = None;
+                                    invalidate_active_exec(&mut active_exec, &event_tx).await;
+                                    let generation = connection_tx.borrow().generation.wrapping_add(1);
+                                    publish_connection(
+                                        &connection_tx,
+                                        &event_tx,
+                                        EngineConnectionSnapshot {
+                                            generation,
+                                            service: None,
+                                            shutting_down: false,
+                                        },
+                                    );
                                 }
                             }
                         }
@@ -715,61 +1034,204 @@ impl Runtime {
                         }
                     }
                     // --- Logs (live, cancellable) ---
-                    Command::StopLogStream => {
-                        if let Some(h) = log_abort.take() {
-                            h.abort();
+                    Command::ContainerLogContainerStopped(id) => {
+                        let matches: Vec<String> = log_streams
+                            .keys()
+                            .filter(|stream_id| {
+                                stream_id.starts_with(&id) || id.starts_with(stream_id.as_str())
+                            })
+                            .cloned()
+                            .collect();
+                        for stream_id in matches {
+                            if let Some(task) = log_streams.remove(&stream_id) {
+                                task.task.abort();
+                                let _ = task.task.await;
+                                emit(
+                                    &event_tx,
+                                    Event::ContainerLogStreamState {
+                                        container_id: stream_id,
+                                        subscription_id: task.subscription_id,
+                                        engine_generation: connection_rx.borrow().generation,
+                                        status: LogStreamStatus::Stopped,
+                                    },
+                                );
+                            }
                         }
-                        emit(&event_tx, Event::ContainerLogStreamState(false));
+                    }
+                    Command::StopLogStream => {
+                        stop_log_streams(&mut log_streams).await;
                     }
                     Command::StreamLogs(id) => {
-                        if let Some(h) = log_abort.take() {
-                            h.abort();
+                        if let Some(previous) = log_streams.remove(&id) {
+                            previous.task.abort();
+                            let _ = previous.task.await;
+                        }
+                        log_streams.retain(|_, stream| !stream.task.is_finished());
+                        if !log_streams.contains_key(&id)
+                            && log_streams.len() >= MAX_ACTIVE_LOG_STREAMS
+                        {
+                            next_log_subscription_id =
+                                next_log_subscription_id.wrapping_add(1);
+                            emit_log_status(
+                                &event_tx,
+                                &id,
+                                next_log_subscription_id,
+                                connection_rx.borrow().generation,
+                                LogStreamStatus::CapacityReached,
+                            );
+                            continue;
                         }
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
-                            emit(&tx, Event::ContainerLogStreamState(true));
+                            let reconnect_tx = command_tx.clone();
+                            let mut connection = connection_rx.clone();
+                            next_log_subscription_id = next_log_subscription_id.wrapping_add(1);
+                            let subscription_id = next_log_subscription_id;
+                            let mut engine_generation = connection.borrow().generation;
+                            emit(
+                                &tx,
+                                Event::ContainerLogStreamState {
+                                    container_id: id.clone(),
+                                    subscription_id,
+                                    engine_generation,
+                                    status: LogStreamStatus::Starting,
+                                },
+                            );
+                            let stream_id = id.clone();
                             let handle = tokio::spawn(async move {
-                                let options = LogsOptionsBuilder::default()
-                                    .stdout(true)
-                                    .stderr(true)
-                                    .timestamps(true)
-                                    .follow(true)
-                                    .tail("300")
-                                    .build();
-                                let mut stream = service.client().logs(&id, Some(options));
-                                let mut batch = Vec::with_capacity(32);
-                                let mut flush_tick =
-                                    tokio::time::interval(std::time::Duration::from_millis(120));
-                                loop {
-                                    tokio::select! {
-                                        maybe = stream.next() => {
-                                            match maybe {
+                                let mut service = service;
+                                let mut since = 0i32;
+                                let mut retry = LogReconnectPolicy::default();
+                                let mut deduplicator = LogResumeDeduplicator::default();
+                                let mut awaiting_resume = false;
+                                let mut final_status = LogStreamStatus::Stopped;
+                                'reattach: loop {
+                                    let options = LogsOptionsBuilder::default().stdout(true).stderr(true).timestamps(true).follow(true).since(since).tail(if since == 0 { "300" } else { "all" }).build();
+                                    let mut stream = service.client().logs(&id, Some(options));
+                                    let mut batch = Vec::with_capacity(32);
+                                    let mut flush_tick = tokio::time::interval(std::time::Duration::from_millis(120));
+                                    loop {
+                                        tokio::select! {
+                                            maybe = stream.next() => match maybe {
                                                 Some(Ok(output)) => {
-                                                    batch.extend(LogEntry::from_output(output));
-                                                    if batch.len() >= 64 {
-                                                        emit(&tx, Event::ContainerLogBatch(std::mem::take(&mut batch)));
+                                                    let resuming = awaiting_resume;
+                                                    if resuming {
+                                                        let (auto_resumed, manual_refresh_required) =
+                                                            LogRecoveryOutcome::AutoResumed.diagnostic_fields();
+                                                        tracing::info!(container_id = %id, auto_resumed, manual_refresh_required, "container log stream reattached");
+                                                        engine_generation = connection.borrow().generation;
+                                                        final_status = LogStreamStatus::Active;
+                                                        emit_log_status(&tx, &id, subscription_id, engine_generation, LogStreamStatus::Active);
+                                                        awaiting_resume = false;
+                                                        retry.stream_resumed();
                                                     }
-                                                }
+                                                    let entries = if deduplicator.is_resuming() {
+                                                        deduplicator.filter_resumed(LogEntry::from_output(output))
+                                                    } else {
+                                                        let entries = LogEntry::from_output(output);
+                                                        deduplicator.observe(entries.iter().cloned());
+                                                        entries
+                                                    };
+                                                    for entry in &entries {
+                                                        if let Some(seconds) = entry
+                                                            .timestamp
+                                                            .as_deref()
+                                                            .and_then(rfc3339_unix_seconds)
+                                                        {
+                                                            since = since.max(seconds.min(i32::MAX as i64) as i32);
+                                                        }
+                                                    }
+                                                    batch.extend(entries);
+                                                    if batch.len() >= 64 {
+                                                        emit_log_batch_if_current(&tx, &connection, &id, subscription_id, engine_generation, std::mem::take(&mut batch));
+                                                    }
+                                                },
                                                 Some(Err(e)) => {
-                                                    emit_error(&tx, "Container log stream", &e.to_string());
+                                                    let error = e.to_string();
+                                                    if is_missing_container_error(&error) {
+                                                        final_status = LogStreamStatus::ContainerUnavailable("The container no longer exists.".into());
+                                                        break 'reattach;
+                                                    }
+                                                    tracing::debug!(container_id = %id, %error, "log stream interrupted");
+                                                    break;
+                                                },
+                                                None => break 'reattach,
+                                            },
+                                            _ = flush_tick.tick() => if !batch.is_empty() {
+                                                emit_log_batch_if_current(&tx, &connection, &id, subscription_id, engine_generation, std::mem::take(&mut batch));
+                                            },
+                                            changed = connection.changed() => {
+                                                if changed.is_err() || connection.borrow().shutting_down {
+                                                    final_status = LogStreamStatus::Stopped;
+                                                    break 'reattach;
+                                                }
+                                                let current = connection.borrow();
+                                                if current.generation != engine_generation || current.service.is_none() {
                                                     break;
                                                 }
-                                                None => break,
-                                            }
-                                        }
-                                        _ = flush_tick.tick() => {
-                                            if !batch.is_empty() {
-                                                emit(&tx, Event::ContainerLogBatch(std::mem::take(&mut batch)));
                                             }
                                         }
                                     }
+                                    emit_log_batch_if_current(&tx, &connection, &id, subscription_id, engine_generation, batch);
+                                    deduplicator.begin_resume();
+                                    final_status = LogStreamStatus::Reconnecting;
+                                    emit_log_status(&tx, &id, subscription_id, engine_generation, final_status.clone());
+                                    let Some(delay) = retry.next_delay() else {
+                                        let (auto_resumed, manual_refresh_required) =
+                                            LogRecoveryOutcome::ManualRefreshRequired.diagnostic_fields();
+                                        tracing::warn!(container_id = %id, auto_resumed, manual_refresh_required, "container log stream could not be reattached");
+                                        final_status = LogStreamStatus::ManualRefreshRequired;
+                                        break;
+                                    };
+                                    let observed_generation = connection.borrow().generation;
+                                    tokio::time::sleep(delay).await;
+                                    match wait_for_engine_replacement(
+                                        &mut connection,
+                                        &reconnect_tx,
+                                        observed_generation,
+                                    )
+                                    .await
+                                    {
+                                        Some(Some(reconnected)) => {
+                                            match reconnected.client().inspect_container(&id, None).await {
+                                                Ok(details) => {
+                                                    let running = is_log_stream_container_running(
+                                                        details.state.and_then(|state| state.status),
+                                                    );
+                                                    if !running {
+                                                        final_status = LogStreamStatus::ContainerUnavailable("The container stopped while the Engine was reconnecting.".into());
+                                                        break 'reattach;
+                                                    }
+                                                }
+                                                Err(error) if is_missing_container_error(&error.to_string()) => {
+                                                    final_status = LogStreamStatus::ContainerUnavailable("The container was removed while the Engine was reconnecting.".into());
+                                                    break 'reattach;
+                                                }
+                                                Err(error) => {
+                                                    tracing::debug!(container_id = %id, %error, "container is not ready for log reattachment");
+                                                    continue;
+                                                }
+                                            }
+                                            service = reconnected;
+                                            engine_generation = connection.borrow().generation;
+                                            awaiting_resume = true;
+                                        }
+                                        Some(None) => continue,
+                                        None => {
+                                            final_status = LogStreamStatus::Stopped;
+                                            break 'reattach;
+                                        },
+                                    }
                                 }
-                                if !batch.is_empty() {
-                                    emit(&tx, Event::ContainerLogBatch(batch));
-                                }
-                                emit(&tx, Event::ContainerLogStreamState(false));
+                                emit_log_status(&tx, &id, subscription_id, engine_generation, final_status);
                             });
-                            log_abort = Some(handle.abort_handle());
+                            log_streams.insert(
+                                stream_id,
+                                LogStreamTask {
+                                    subscription_id,
+                                    task: handle,
+                                },
+                            );
                         } else {
                             emit_error(&event_tx, "Stream logs", "Docker is not connected");
                         }
@@ -777,7 +1239,10 @@ impl Runtime {
                     // --- Interactive Terminal / Exec ---
                     Command::StopExecSession => {
                         if let Some(ex) = active_exec.take() {
-                            ex.abort.abort();
+                            ex.task.abort();
+                            ex.resize_task.abort();
+                            let _ = ex.task.await;
+                            let _ = ex.resize_task.await;
                         }
                     }
                     Command::StartExecSession {
@@ -787,7 +1252,10 @@ impl Runtime {
                         rows,
                     } => {
                         if let Some(ex) = active_exec.take() {
-                            ex.abort.abort();
+                            ex.task.abort();
+                            ex.resize_task.abort();
+                            let _ = ex.task.await;
+                            let _ = ex.resize_task.await;
                         }
                         if let Some(service) = docker.clone() {
                             let client = service.client().clone();
@@ -810,6 +1278,25 @@ impl Runtime {
                                         },
                                     );
                                     let tx = event_tx.clone();
+                                    let output_exec_id = exec_id.clone();
+                                    let resize_client = client.clone();
+                                    let resize_exec_id = exec_id.clone();
+                                    let (resize_tx, mut resize_rx) = watch::channel((cols, rows));
+                                    let resize_task = tokio::spawn(async move {
+                                        while resize_rx.changed().await.is_ok() {
+                                            let (cols, rows) = *resize_rx.borrow_and_update();
+                                            if let Err(error) = exec::resize_exec_session(
+                                                &resize_client,
+                                                &resize_exec_id,
+                                                cols,
+                                                rows,
+                                            )
+                                            .await
+                                            {
+                                                tracing::debug!(%error, "could not resize active exec PTY");
+                                            }
+                                        }
+                                    });
                                     let handle = tokio::spawn(async move {
                                         while let Some(chunk) = output.next().await {
                                             match chunk {
@@ -819,7 +1306,10 @@ impl Runtime {
                                                     let text = String::from_utf8_lossy(&message);
                                                     let cleaned = exec::strip_ansi_codes(&text);
                                                     if !cleaned.is_empty() {
-                                                        emit(&tx, Event::ExecOutput(cleaned));
+                                                        emit(&tx, Event::ExecOutput {
+                                                            exec_id: output_exec_id.clone(),
+                                                            text: cleaned,
+                                                        });
                                                     }
                                                 }
                                                 Ok(_) => {}
@@ -827,6 +1317,7 @@ impl Runtime {
                                                     emit(
                                                         &tx,
                                                         Event::ExecExited {
+                                                            exec_id: Some(output_exec_id.clone()),
                                                             exit_code: None,
                                                             error: Some(e.to_string()),
                                                         },
@@ -839,6 +1330,7 @@ impl Runtime {
                                         emit(
                                             &tx,
                                             Event::ExecExited {
+                                                exec_id: Some(output_exec_id),
                                                 exit_code: code,
                                                 error: None,
                                             },
@@ -847,13 +1339,16 @@ impl Runtime {
                                     active_exec = Some(ActiveExec {
                                         exec_id,
                                         stdin_tx,
-                                        abort: handle.abort_handle(),
+                                        task: handle,
+                                        resize_tx,
+                                        resize_task,
                                     });
                                 }
                                 Err(e) => {
                                     emit(
                                         &event_tx,
                                         Event::ExecExited {
+                                            exec_id: None,
                                             exit_code: None,
                                             error: Some(e),
                                         },
@@ -864,6 +1359,7 @@ impl Runtime {
                             emit(
                                 &event_tx,
                                 Event::ExecExited {
+                                    exec_id: None,
                                     exit_code: None,
                                     error: Some("Docker Engine is not connected.".into()),
                                 },
@@ -876,19 +1372,8 @@ impl Runtime {
                         }
                     }
                     Command::ResizeExec { cols, rows } => {
-                        if let Some(ex) = &active_exec
-                            && let Some(service) = docker.clone()
-                        {
-                            let exec_id = ex.exec_id.clone();
-                            tokio::spawn(async move {
-                                let _ = exec::resize_exec_session(
-                                    service.client(),
-                                    &exec_id,
-                                    cols,
-                                    rows,
-                                )
-                                .await;
-                            });
+                        if let Some(ex) = &active_exec {
+                            ex.resize_tx.send_replace((cols, rows));
                         }
                     }
                     // --- Images ---
@@ -1033,18 +1518,14 @@ impl Runtime {
                         }
                     }
                     Command::CancelImageTransfer => {
-                        if let Some(cancel) = transfer_cancel.take() {
-                            let _ = cancel.send(());
-                        }
+                        stop_transfer(&mut transfer).await;
                     }
                     Command::PullImage {
                         repository,
                         tag,
                         registry_id,
                     } => {
-                        if let Some(cancel) = transfer_cancel.take() {
-                            let _ = cancel.send(());
-                        }
+                        stop_transfer(&mut transfer).await;
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
                             let eff_tag = if tag.trim().is_empty() {
@@ -1078,7 +1559,7 @@ impl Runtime {
                                 },
                             );
                             let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
-                            tokio::spawn(async move {
+                            let task = tokio::spawn(async move {
                                 let options = CreateImageOptionsBuilder::default()
                                     .from_image(repository.trim())
                                     .tag(&eff_tag)
@@ -1160,7 +1641,10 @@ impl Runtime {
                                     }
                                 }
                             });
-                            transfer_cancel = Some(cancel_tx);
+                            transfer = Some(ActiveTransfer {
+                                cancel: cancel_tx,
+                                task,
+                            });
                         } else {
                             emit_error(&event_tx, "Pull image", "Docker is not connected");
                         }
@@ -1169,9 +1653,7 @@ impl Runtime {
                         reference,
                         registry_id,
                     } => {
-                        if let Some(cancel) = transfer_cancel.take() {
-                            let _ = cancel.send(());
-                        }
+                        stop_transfer(&mut transfer).await;
                         if let Some(service) = docker.clone() {
                             let tx = event_tx.clone();
                             let transfer_id = uuid::Uuid::new_v4().to_string();
@@ -1198,7 +1680,7 @@ impl Runtime {
                                 },
                             );
                             let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
-                            tokio::spawn(async move {
+                            let task = tokio::spawn(async move {
                                 let (repo, tag) = crate::docker::images::split_repo_tag(&reference);
                                 let options = PushImageOptionsBuilder::default().tag(tag).build();
                                 let mut stream =
@@ -1268,7 +1750,10 @@ impl Runtime {
                                     );
                                 }
                             });
-                            transfer_cancel = Some(cancel_tx);
+                            transfer = Some(ActiveTransfer {
+                                cancel: cancel_tx,
+                                task,
+                            });
                         } else {
                             emit_error(&event_tx, "Push image", "Docker is not connected");
                         }
@@ -1777,8 +2262,12 @@ fn spawn_refresh_inventories(service: DockerService, tx: mpsc::Sender<Event>) {
     });
 }
 
-fn spawn_docker_events_stream(service: DockerService, tx: mpsc::Sender<Event>) -> AbortHandle {
-    let handle = tokio::spawn(async move {
+fn spawn_docker_events_stream(
+    service: DockerService,
+    tx: mpsc::Sender<Event>,
+    command_tx: mpsc::Sender<Command>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
         let mut stream = service.client().events(None);
         let mut last_refresh = std::time::Instant::now() - std::time::Duration::from_secs(5);
         while let Some(item) = stream.next().await {
@@ -1789,6 +2278,17 @@ fn spawn_docker_events_stream(service: DockerService, tx: mpsc::Sender<Event>) -
                         .map(|t| t.as_ref().to_string())
                         .unwrap_or_else(|| "engine".into());
                     let action = evt.action.unwrap_or_default();
+                    let container_id = evt.actor.as_ref().and_then(|actor| actor.id.clone());
+                    if kind == "container"
+                        && matches!(action.as_str(), "stop" | "die" | "destroy")
+                        && let Some(container_id) = container_id
+                        && command_tx
+                            .send(Command::ContainerLogContainerStopped(container_id))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
                     let target = evt
                         .actor
                         .as_ref()
@@ -1847,8 +2347,7 @@ fn spawn_docker_events_stream(service: DockerService, tx: mpsc::Sender<Event>) -
                 Err(_) => break,
             }
         }
-    });
-    handle.abort_handle()
+    })
 }
 
 fn run_container_op<F, Fut>(
@@ -2061,5 +2560,206 @@ mod tests {
             event_rx.try_recv(),
             Ok(Event::AiChatResult(Err(message))) if message == "request completed"
         ));
+    }
+
+    #[tokio::test]
+    async fn log_recovery_waits_for_the_shared_connection_generation() {
+        let (connection_tx, mut connection_rx) = watch::channel(EngineConnectionSnapshot {
+            generation: 4,
+            service: None,
+            shutting_down: false,
+        });
+        let (command_tx, mut command_rx) = mpsc::channel(1);
+        let waiter = tokio::spawn(async move {
+            wait_for_engine_replacement(&mut connection_rx, &command_tx, 4).await
+        });
+
+        assert!(matches!(
+            command_rx.recv().await,
+            Some(Command::ReconnectDocker)
+        ));
+        connection_tx.send_replace(EngineConnectionSnapshot {
+            generation: 5,
+            service: None,
+            shutting_down: false,
+        });
+        assert!(matches!(waiter.await.unwrap(), Some(None)));
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_a_waiting_log_recovery() {
+        let (connection_tx, mut connection_rx) = watch::channel(EngineConnectionSnapshot {
+            generation: 7,
+            service: None,
+            shutting_down: false,
+        });
+        let (command_tx, mut command_rx) = mpsc::channel(1);
+        let waiter = tokio::spawn(async move {
+            wait_for_engine_replacement(&mut connection_rx, &command_tx, 7).await
+        });
+
+        assert!(matches!(
+            command_rx.recv().await,
+            Some(Command::ReconnectDocker)
+        ));
+        connection_tx.send_replace(EngineConnectionSnapshot {
+            generation: 8,
+            service: None,
+            shutting_down: true,
+        });
+        assert!(waiter.await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn stopping_streams_waits_for_every_worker_to_terminate() {
+        let mut streams = HashMap::new();
+        for index in 0..3 {
+            let task = tokio::spawn(std::future::pending::<()>());
+            streams.insert(
+                format!("container-{index}"),
+                LogStreamTask {
+                    subscription_id: index,
+                    task,
+                },
+            );
+        }
+
+        stop_log_streams(&mut streams).await;
+
+        assert!(streams.is_empty());
+    }
+
+    #[tokio::test]
+    async fn simultaneous_recovery_requests_are_serialized_by_the_actor_channel() {
+        let (command_tx, mut command_rx) = mpsc::channel(8);
+        let mut requests = Vec::new();
+        for _ in 0..8 {
+            let tx = command_tx.clone();
+            requests.push(tokio::spawn(async move {
+                tx.send(Command::ReconnectDocker).await.unwrap();
+            }));
+        }
+        for request in requests {
+            request.await.unwrap();
+        }
+
+        let commands: Vec<_> = std::iter::from_fn(|| command_rx.try_recv().ok()).collect();
+        assert_eq!(commands.len(), 8);
+        assert!(
+            commands
+                .iter()
+                .all(|cmd| matches!(cmd, Command::ReconnectDocker))
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_stream_waiters_observe_the_same_connection_transition() {
+        let (connection_tx, connection_rx) = watch::channel(EngineConnectionSnapshot {
+            generation: 10,
+            service: None,
+            shutting_down: false,
+        });
+        let (command_tx, mut command_rx) = mpsc::channel(4);
+        let mut waiters = Vec::new();
+        for _ in 0..4 {
+            let mut receiver = connection_rx.clone();
+            let command_tx = command_tx.clone();
+            waiters.push(tokio::spawn(async move {
+                wait_for_engine_replacement(&mut receiver, &command_tx, 10).await
+            }));
+        }
+        for _ in 0..4 {
+            assert!(matches!(
+                command_rx.recv().await,
+                Some(Command::ReconnectDocker)
+            ));
+        }
+        connection_tx.send_replace(EngineConnectionSnapshot {
+            generation: 11,
+            service: None,
+            shutting_down: false,
+        });
+        for waiter in waiters {
+            assert!(matches!(waiter.await.unwrap(), Some(None)));
+        }
+    }
+
+    #[test]
+    fn stale_log_batches_are_not_published_after_engine_generation_changes() {
+        let (event_tx, mut event_rx) = mpsc::channel(4);
+        let (_connection_tx, connection_rx) = watch::channel(EngineConnectionSnapshot {
+            generation: 12,
+            service: None,
+            shutting_down: false,
+        });
+        let entry = LogEntry {
+            stream: crate::docker::logs::LogStream::StdOut,
+            timestamp: None,
+            message: "line".into(),
+        };
+
+        emit_log_batch_if_current(
+            &event_tx,
+            &connection_rx,
+            "container-id",
+            2,
+            11,
+            vec![entry.clone()],
+        );
+        assert!(event_rx.try_recv().is_err());
+        emit_log_batch_if_current(
+            &event_tx,
+            &connection_rx,
+            "container-id",
+            2,
+            12,
+            vec![entry],
+        );
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(Event::ContainerLogBatch {
+                container_id,
+                subscription_id: 2,
+                engine_generation: 12,
+                ..
+            }) if container_id == "container-id"
+        ));
+    }
+
+    #[test]
+    fn removed_or_invalid_container_errors_stop_log_recovery() {
+        assert!(is_missing_container_error("No such container: invalid-id"));
+        assert!(is_missing_container_error("container not found"));
+        assert!(!is_missing_container_error("connection reset by peer"));
+        assert!(is_log_stream_container_running(Some(
+            bollard::models::ContainerStateStatusEnum::RUNNING
+        )));
+        assert!(!is_log_stream_container_running(Some(
+            bollard::models::ContainerStateStatusEnum::EXITED
+        )));
+        assert!(!is_log_stream_container_running(None));
+    }
+
+    #[test]
+    fn reconnect_backoff_is_bounded_and_resets_after_success() {
+        let start = Instant::now();
+        let mut backoff = ReconnectBackoff {
+            failures: 0,
+            next_allowed: start,
+        };
+        let delays = [2, 4, 8, 16, 30, 30];
+        let mut now = start;
+
+        for delay in delays {
+            assert!(backoff.can_start(now));
+            backoff.failed(now);
+            assert!(!backoff.can_start(now + Duration::from_secs(delay - 1)));
+            now += Duration::from_secs(delay);
+            assert!(backoff.can_start(now));
+        }
+
+        backoff.succeeded(now);
+        assert_eq!(backoff.failures, 0);
+        assert!(backoff.can_start(now));
     }
 }

@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Complete Docker container management page with 9-tab details panel.
 
 use crate::docker::containers::{
@@ -666,6 +670,7 @@ fn render_tab_logs(
         }
         if ui.small_button("Reconnect").clicked() {
             state.container_logs.clear();
+            state.log_manual_refresh_required = false;
             let _ = command_tx.try_send(Command::StreamLogs(active_id.to_string()));
         }
         if ui.small_button("Clear").clicked() {
@@ -678,7 +683,21 @@ fn render_tab_logs(
             ui.output_mut(|o| o.copied_text = text);
         }
         if state.log_streaming {
-            status_badge(ui, "LIVE", theme::ok_color());
+            status_badge(
+                ui,
+                if state.log_reconnecting {
+                    "Reconnecting log stream..."
+                } else {
+                    "LIVE"
+                },
+                if state.log_reconnecting {
+                    theme::muted_fg()
+                } else {
+                    theme::ok_color()
+                },
+            );
+        } else if state.log_manual_refresh_required {
+            status_badge(ui, "Stream stopped — click Reconnect", theme::error_color());
         }
     });
     ui.add_space(6.0);
@@ -690,6 +709,12 @@ fn render_tab_logs(
         .rounding(egui::Rounding::same(theme::RADIUS_SM))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
+            if state.container_logs.is_truncated() {
+                ui.colored_label(
+                    theme::muted_fg(),
+                    crate::docker::logs::LOG_TRUNCATION_BANNER,
+                );
+            }
             egui::ScrollArea::vertical()
                 .id_salt("container-logs-scroll")
                 .max_height(280.0)
@@ -833,9 +858,22 @@ fn render_tab_terminal(
         .rounding(egui::Rounding::same(theme::RADIUS_SM))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
+            let available = ui.available_size();
+            let font = egui::FontId::monospace(11.5);
+            let char_width = ui.fonts(|fonts| fonts.glyph_width(&font, 'W')).max(1.0);
+            let line_height = ui.fonts(|fonts| fonts.row_height(&font)).max(1.0);
+            let cols = ((available.x / char_width).floor() as u16).clamp(20, 500);
+            let rows = ((available.y / line_height).floor() as u16).clamp(10, 200);
+            if (cols, rows) != (state.terminal.cols, state.terminal.rows) {
+                state.terminal.cols = cols;
+                state.terminal.rows = rows;
+                if state.terminal.active {
+                    let _ = command_tx.try_send(Command::ResizeExec { cols, rows });
+                }
+            }
             egui::ScrollArea::vertical()
                 .id_salt("container-terminal-scroll")
-                .max_height(260.0)
+                .max_height(available.y)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
