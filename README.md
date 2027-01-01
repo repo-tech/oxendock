@@ -25,6 +25,8 @@ Manage containers, images, networks, volumes, logs, and interactive terminals th
 
 [Releases](https://github.com/repo-tech/oxendock/releases) · [Documentation](docs/ARCHITECTURE.md) · [Testing guide](docs/TESTING.md) · [Report a vulnerability](SECURITY.md)
 
+OxenDock follows an Open-Core direction: essential local container operations are intended to remain free. Pro, Team, and Enterprise ideas and indicative pricing are proposals only, not available plans. See the [business model](docs/business-model.md) and [editions page](docs/pricing/index.html).
+
 <p align="center">
   <img src="https://github.com/user-attachments/assets/fc5c164f-f493-48e8-9431-63fa8acd3896" alt="OxenDock native Docker management dashboard" width="100%" />
 </p>
@@ -138,6 +140,10 @@ For vulnerability reports, follow [SECURITY.md](SECURITY.md). Do not include cre
 **Longer term:** explore WSL2 integration and independent Linux/OCI infrastructure. These are future directions; OxenDock does not currently replace Docker Engine.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for project planning.
+
+## Editions
+
+Community remains free for essential local container workflows. Proposed Pro, Team, and Enterprise features are not implemented or available for purchase. OxenDock has no billing or subscription system. See [docs/business-model.md](docs/business-model.md) for boundaries and indicative pricing.
 
 ## Contributing
 

@@ -10,7 +10,7 @@ All rights reserved except as permitted by the MIT License.
 
 The current source includes the native desktop client, Docker Engine API
 integration, container/image/volume/network workflows, Compose support, a local
-daemon IPC service, OS credential storage, and the Oxen AI workspace. The
+daemon IPC service, OS credential storage, and the Oxen AI workspace.
 The repository contains a `v0.3.2` tag. Confirm GitHub Releases before relying
 on an installer or published binary. Live Docker Desktop restart recovery
 remains unverified.
@@ -43,5 +43,7 @@ Docker-compatible API server remain future work.
 - Complete Linux and macOS package/install/upgrade workflows.
 - Continue UI accessibility and workflow audits.
 - Reassess stable `1.0.0` readiness after platform and runtime gates pass.
+- Define and validate proposed Pro, Team, and Enterprise capabilities without
+  restricting essential local Community workflows.
 
 *Roadmap subject to change based on community feedback and validation results.*
