@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! System health diagnostics and actionable error recovery page.
 
 use crate::cloud::authentication::credential_store_status;

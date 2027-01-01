@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 use crate::daemon::config::{DaemonConfig, IpcTransport};
 use crate::daemon::protocol::{DaemonRequest, DaemonResponse, MAX_REQUEST_BYTES, PROTOCOL_VERSION};
 use serde_json::json;
