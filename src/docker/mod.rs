@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Container engine integration via Bollard.
 //!
 //! All Docker Engine API calls live in this module and its children so UI
@@ -135,6 +139,31 @@ impl DockerService {
                 },
                 Err(e) => errors.push(format!("{endpoint}: {e}")),
             }
+        }
+
+        #[cfg(windows)]
+        if custom_endpoint.map(str::trim).is_none_or(str::is_empty)
+            && std::env::var("DOCKER_HOST").is_err()
+            && !docker_desktop_installed()
+        {
+            anyhow::bail!(
+                "Docker Desktop not installed. Install Docker Desktop or configure a reachable Docker Engine endpoint. Connection attempts: {}",
+                errors.join(" | ")
+            );
+        }
+
+        #[cfg(windows)]
+        if custom_endpoint.map(str::trim).is_none_or(str::is_empty)
+            && std::env::var("DOCKER_HOST").is_err()
+            && docker_desktop_installed()
+            && errors
+                .iter()
+                .any(|error| error.to_lowercase().contains("npipe"))
+        {
+            anyhow::bail!(
+                "Docker Desktop is installed but the Engine is unavailable (named pipe missing or not responding). Open Docker Desktop and wait for Engine startup. Connection attempts: {}",
+                errors.join(" | ")
+            );
         }
 
         let detail = if errors.is_empty() {
@@ -292,4 +321,18 @@ impl DockerService {
             layers_size_bytes: 0,
         })
     }
+}
+
+#[cfg(windows)]
+fn docker_desktop_installed() -> bool {
+    let candidates = [
+        std::env::var_os("ProgramFiles")
+            .map(|root| std::path::PathBuf::from(root).join(r"Docker\Docker\Docker Desktop.exe")),
+        std::env::var_os("ProgramFiles").map(|root| {
+            std::path::PathBuf::from(root).join(r"Docker\Docker\frontend\Docker Desktop.exe")
+        }),
+        std::env::var_os("LOCALAPPDATA")
+            .map(|root| std::path::PathBuf::from(root).join(r"Docker\Docker Desktop.exe")),
+    ];
+    candidates.into_iter().flatten().any(|path| path.is_file())
 }

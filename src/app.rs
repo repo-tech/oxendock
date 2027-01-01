@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Main OxenDock desktop application shell.
 //!
 //! Coordinates the pure presentation layer (`ui`), application state
@@ -7,7 +11,7 @@
 use crate::cloud::authentication::{delete_secret, save_profiles};
 use crate::constants;
 use crate::docker::images::ImageTransferState;
-use crate::runtime::events::{Command, Event};
+use crate::runtime::events::{Command, Event, LogStreamStatus};
 use crate::state::app_state::{
     AppState, ConfirmAction, ContainerDetailTab, EngineStatus, NotificationLevel, Page,
     current_clock_hms,
@@ -28,6 +32,7 @@ pub struct OxenDockApp {
     last_stats_refresh: Option<Instant>,
     last_df_refresh: Option<Instant>,
     last_reconnect_attempt: Option<Instant>,
+    engine_generation: u64,
     theme_applied: bool,
     last_theme: crate::state::settings::Theme,
 }
@@ -49,6 +54,7 @@ impl OxenDockApp {
             last_stats_refresh: None,
             last_df_refresh: None,
             last_reconnect_attempt: None,
+            engine_generation: 0,
             theme_applied: false,
             last_theme,
         }
@@ -348,6 +354,9 @@ impl OxenDockApp {
                     }
                     self.state.set_engine_status(status);
                 }
+                Event::EngineConnectionGeneration(generation) => {
+                    self.engine_generation = generation;
+                }
                 Event::EngineMetadataUpdated(meta) => {
                     self.state.engine_metadata = Some(*meta);
                 }
@@ -377,9 +386,17 @@ impl OxenDockApp {
                     self.state.networks_loading = false;
                     self.state.compose_loading = false;
                     self.state.cloud_loading = false;
-                    if err.title == "Docker Engine unavailable"
-                        || err.title == "Endpoint unreachable"
-                    {
+                    if matches!(
+                        err.title.as_str(),
+                        "Docker Engine unavailable"
+                            | "Docker Desktop not installed"
+                            | "Docker named pipe unavailable"
+                            | "Docker Engine access denied"
+                            | "Docker Engine connection timed out"
+                            | "Docker Engine connection interrupted"
+                            | "Endpoint unreachable"
+                            | "API version mismatch"
+                    ) {
                         self.state.engine_error = Some(err.clone());
                     }
                     self.state.push_error(err);
@@ -439,14 +456,104 @@ impl OxenDockApp {
                 Event::ContainerProgress(id, status) => {
                     self.state.push_pull_log(format!("{id}: {status}"));
                 }
-                Event::ContainerLogBatch(entries) => {
-                    if !self.state.log_paused {
+                Event::ContainerLogBatch {
+                    container_id,
+                    subscription_id,
+                    engine_generation,
+                    entries,
+                } => {
+                    if self.state.active_container_id.as_deref() == Some(&container_id)
+                        && self.state.log_subscription_id == Some(subscription_id)
+                        && self.engine_generation == engine_generation
+                        && self.state.log_engine_generation == engine_generation
+                        && !self.state.log_paused
+                    {
                         self.state.container_logs.extend(entries);
                     }
                 }
-                Event::ContainerLogStreamState(active) => {
-                    self.state.log_streaming = active;
+                Event::ContainerLogStreamState {
+                    container_id,
+                    subscription_id,
+                    engine_generation,
+                    status,
+                } if self.state.active_container_id.as_deref() == Some(&container_id)
+                    && status == LogStreamStatus::CapacityReached
+                    && self
+                        .state
+                        .log_subscription_id
+                        .is_none_or(|current| subscription_id >= current) =>
+                {
+                    self.state.log_subscription_id = Some(subscription_id);
+                    self.state.log_engine_generation = engine_generation;
+                    self.state.log_streaming = false;
+                    self.state.log_reconnecting = false;
+                    self.state.log_manual_refresh_required = false;
+                    self.state.push_notification(
+                        NotificationLevel::Warning,
+                        "Log stream limit reached",
+                        "Stop an existing log stream before opening another.",
+                    );
                 }
+                Event::ContainerLogStreamState {
+                    container_id,
+                    subscription_id,
+                    engine_generation,
+                    status,
+                } if self.state.active_container_id.as_deref() == Some(&container_id) => {
+                    match status {
+                        LogStreamStatus::Starting => {
+                            self.state.log_subscription_id = Some(subscription_id);
+                            self.state.log_engine_generation = engine_generation;
+                            self.state.log_streaming = true;
+                            self.state.log_reconnecting = false;
+                            self.state.log_manual_refresh_required = false;
+                        }
+                        _ if self.state.log_subscription_id == Some(subscription_id) => {
+                            self.state.log_engine_generation = engine_generation;
+                            match status {
+                                LogStreamStatus::Reconnecting => {
+                                    self.state.log_streaming = true;
+                                    self.state.log_reconnecting = true;
+                                }
+                                LogStreamStatus::Active => {
+                                    self.state.log_streaming = true;
+                                    self.state.log_reconnecting = false;
+                                }
+                                LogStreamStatus::ManualRefreshRequired => {
+                                    self.state.log_reconnecting = false;
+                                    self.state.log_streaming = false;
+                                    self.state.log_manual_refresh_required = true;
+                                }
+                                LogStreamStatus::CapacityReached => {
+                                    self.state.log_reconnecting = false;
+                                    self.state.log_streaming = false;
+                                    self.state.push_notification(
+                                        NotificationLevel::Warning,
+                                        "Log stream limit reached",
+                                        "Stop an existing log stream before opening another.",
+                                    );
+                                }
+                                LogStreamStatus::ContainerUnavailable(reason) => {
+                                    self.state.log_reconnecting = false;
+                                    self.state.log_streaming = false;
+                                    self.state.log_manual_refresh_required = false;
+                                    self.state.push_notification(
+                                        NotificationLevel::Warning,
+                                        "Log stream stopped",
+                                        reason,
+                                    );
+                                }
+                                LogStreamStatus::Stopped => {
+                                    self.state.log_reconnecting = false;
+                                    self.state.log_streaming = false;
+                                }
+                                LogStreamStatus::Starting => unreachable!(),
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Event::ContainerLogStreamState { .. } => {}
                 Event::ExecStarted {
                     container_id,
                     exec_id,
@@ -459,14 +566,25 @@ impl OxenDockApp {
                     self.state.terminal.error = None;
                     self.state.terminal.exit_code = None;
                 }
-                Event::ExecOutput(text) => {
-                    self.state.terminal.append_output(&text);
+                Event::ExecOutput { exec_id, text } => {
+                    if self.state.terminal.exec_id == exec_id {
+                        self.state.terminal.append_output(&text);
+                    }
                 }
-                Event::ExecExited { exit_code, error } => {
-                    self.state.terminal.active = false;
-                    self.state.terminal.exit_code = exit_code;
-                    if let Some(err) = error {
-                        self.state.terminal.error = Some(err);
+                Event::ExecExited {
+                    exec_id,
+                    exit_code,
+                    error,
+                } => {
+                    if exec_id
+                        .as_deref()
+                        .is_none_or(|exec_id| self.state.terminal.exec_id == exec_id)
+                    {
+                        self.state.terminal.active = false;
+                        self.state.terminal.exit_code = exit_code;
+                        if let Some(err) = error {
+                            self.state.terminal.error = Some(err);
+                        }
                     }
                 }
                 Event::ImageList(images) => {
@@ -735,23 +853,20 @@ impl OxenDockApp {
             let _ = self.command_tx.try_send(Command::RefreshDaemon);
         }
 
-        // 2. When disconnected, reconnect with exponential backoff (never hammer every frame!).
+        // 2. When disconnected, submit a bounded automatic recovery request.
+        // The runtime actor owns exponential backoff and connection attempts.
         if !is_connected {
             if self.state.settings.auto_reconnect
                 && !matches!(
                     self.state.engine_status,
                     EngineStatus::Connecting | EngineStatus::NotConfigured
                 )
-            {
-                let shift = self.state.reconnect_failures.min(3);
-                let backoff_ms = (5_000u64 << shift).min(constants::MAX_BACKOFF_REFRESH_MS);
-                if self
+                && self
                     .last_reconnect_attempt
-                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(backoff_ms))
-                {
-                    self.last_reconnect_attempt = Some(Instant::now());
-                    let _ = self.command_tx.try_send(Command::ConnectDocker);
-                }
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+            {
+                self.last_reconnect_attempt = Some(Instant::now());
+                let _ = self.command_tx.try_send(Command::ReconnectDocker);
             }
             return;
         }
