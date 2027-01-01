@@ -6,6 +6,10 @@ Licensed under the MIT License. See LICENSE.
 
 # OxenDock
 
+<p align="center">
+  <img width="140" alt="OxenDock logo" src="https://github.com/user-attachments/assets/9f34cda5-f46d-49a4-a78d-e69e976b1392" />
+</p>
+
 ### A native Windows container management platform
 
 [![CI](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/oxendock/actions/workflows/ci.yml)
@@ -20,6 +24,10 @@ Manage containers, images, networks, volumes, logs, and interactive terminals th
 **OxenDock is a Docker Engine client. It does not bundle or independently run Docker Engine.** On Windows it connects to an available Engine, commonly the one provided by Docker Desktop.
 
 [Releases](https://github.com/repo-tech/oxendock/releases) · [Documentation](docs/ARCHITECTURE.md) · [Testing guide](docs/TESTING.md) · [Report a vulnerability](SECURITY.md)
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/fc5c164f-f493-48e8-9431-63fa8acd3896" alt="OxenDock native Docker management dashboard" width="100%" />
+</p>
 
 ## About OxenDock
 
