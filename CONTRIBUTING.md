@@ -1,3 +1,9 @@
+<!--
+Copyright © 2026-2027 OxenDock
+Created by Himanshu Gupta (Repo-Tech).
+All rights reserved except as permitted by the MIT License.
+-->
+
 # Contributing to OxenDock
 
 Thank you for helping make OxenDock a reliable, lightweight native container manager.
@@ -25,9 +31,13 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before participating.
 ```powershell
 git clone https://github.com/repo-tech/oxendock.git
 cd oxendock
-cargo check
-cargo run
+cargo +1.98.0-x86_64-pc-windows-gnu check --target x86_64-pc-windows-gnu
+cargo +1.98.0-x86_64-pc-windows-gnu run --bin oxendock-desktop --target x86_64-pc-windows-gnu
 ```
+
+Install the pinned Rust toolchain and MinGW-w64 GCC/linker before building the
+GNU Windows target. The repository contains the toolchain version in
+`rust-toolchain.toml`.
 
 Docker Desktop is required for daemon-backed tests and desktop verification.
 
@@ -79,7 +89,7 @@ docs: document Docker Desktop setup
 test(runtime): cover container command routing
 ```
 
-Include a `Co-authored-by` trailer when created through the Copilot workflow.
+Credit co-authors with a `Co-authored-by` trailer when they contributed to the change.
 
 ## Pull Request Checklist
 
