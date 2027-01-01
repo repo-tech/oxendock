@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Application state.
 //!
 //! State is kept strictly separate from rendering. The UI reads state; it never

@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Real Docker-aware context builder with secret redaction.
 
 use crate::docker::containers::container_display_name;

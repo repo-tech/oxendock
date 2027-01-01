@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Native vector icon system rendered via `egui::Painter`.
 //!
 //! Provides crisp, uniform-stroke geometric icons at any DPI without external

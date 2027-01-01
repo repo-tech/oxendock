@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Real HTTP/HTTPS clients for Ollama, OpenAI, OpenAI-compatible, Anthropic, and Google Gemini.
 
 use crate::ai::{AiProfile, AiProposedAction, AiProviderKind};
