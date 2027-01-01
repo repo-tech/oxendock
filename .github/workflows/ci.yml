@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [main, feature/secure-ai-reliability]
+    branches: [main, feature/secure-ai-reliability, fix/runtime-engine-recovery, fix/runtime-recovery-granular]
   pull_request:
-    branches: [main, feature/secure-ai-reliability]
+    branches: [main, feature/secure-ai-reliability, fix/runtime-engine-recovery, fix/runtime-recovery-granular]
 
 jobs:
   windows-build:
