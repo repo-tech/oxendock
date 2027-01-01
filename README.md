@@ -266,7 +266,7 @@ OxenDock stores only local UI preferences on disk. Docker registry credentials a
 
 ---
 
-[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to/item/oxendock)
 
 ## Contributing & License
 
