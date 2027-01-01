@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Proposed OxenDock editions and transparent feature boundaries.">
+  <title>OxenDock editions and pricing</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #10141d; color: #edf1f7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.6; }
+    a { color: #91c8ff; }
+    a:focus-visible { outline: 3px solid #ffd166; outline-offset: 3px; }
+    .wrap { width: min(1100px, calc(100% - 2rem)); margin: auto; }
+    header { padding: 3rem 0 2rem; border-bottom: 1px solid #30394a; }
+    header p, .muted { color: #b7c1d1; }
+    h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.12; }
+    h2 { margin-top: 2.5rem; }
+    .notice { margin: 1.5rem 0; padding: 1rem 1.2rem; border-left: 4px solid #62d6a8; background: #19251f; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin: 2rem 0; }
+    .card { display: flex; flex-direction: column; padding: 1.25rem; border: 1px solid #394456; border-radius: 14px; background: #171d28; }
+    .card h2 { margin: 0; font-size: 1.35rem; }
+    .price { min-height: 2.2rem; margin: .5rem 0; font-size: 1.2rem; font-weight: 700; }
+    .badge { align-self: flex-start; padding: .25rem .55rem; border: 1px solid #69768a; border-radius: 999px; color: #d4dceb; font-size: .78rem; font-weight: 700; }
+    .badge.free { border-color: #62d6a8; color: #9aefce; }
+    ul { padding-left: 1.2rem; }
+    li + li { margin-top: .45rem; }
+    footer { margin-top: 3rem; padding: 1.5rem 0 2.5rem; border-top: 1px solid #30394a; }
+    @media (max-width: 850px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } header { padding-top: 2rem; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p><a href="../../README.md">OxenDock</a> / Editions</p>
+      <h1>Useful container workflows, with clear boundaries.</h1>
+      <p>OxenDock is a native desktop client for an existing Docker Engine. The Community edition keeps essential local development workflows free.</p>
+      <div class="notice" role="note"><strong>Pricing transparency:</strong> Pro, Team, and Enterprise are proposals only and are not available for purchase. OxenDock has no billing or subscription system.</div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section aria-labelledby="editions-heading">
+      <h2 id="editions-heading">Editions</h2>
+      <div class="grid">
+        <article class="card" aria-labelledby="community-title">
+          <span class="badge free">Available core</span><h2 id="community-title">Community</h2>
+          <p class="price">Free</p>
+          <p>For individual developers and local projects.</p>
+          <ul><li>Docker Engine client workflows</li><li>Containers, images, networks, and volumes</li><li>Logs and interactive terminal</li><li>Basic resource views and diagnostics</li><li>Local development and core CLI</li></ul>
+          <p class="muted">Podman compatibility is not currently implemented as a separate adapter. See current platform limits in the <a href="../../README.md">README</a>.</p>
+        </article>
+        <article class="card" aria-labelledby="pro-title">
+          <span class="badge">Proposed — Not Available for Purchase</span><h2 id="pro-title">Pro</h2>
+          <p class="price">Proposed ₹399–₹699/month</p>
+          <p>Exploratory ideas for individual productivity.</p>
+          <ul><li>Advanced workflows</li><li>Advanced diagnostics and resource insights</li><li>Backup and restore</li><li>Developer productivity capabilities</li></ul>
+          <p class="muted">These features are not currently implemented or offered.</p>
+        </article>
+        <article class="card" aria-labelledby="team-title">
+          <span class="badge">Proposed — Not Available for Purchase</span><h2 id="team-title">Team</h2>
+          <p class="price">Proposed ₹1,499+/user/month</p>
+          <p>Exploratory ideas for shared engineering workflows.</p>
+          <ul><li>Collaboration and shared configuration</li><li>Team policies</li><li>Administration</li><li>Audit capabilities</li></ul>
+          <p class="muted">These features are not currently implemented or offered.</p>
+        </article>
+        <article class="card" aria-labelledby="enterprise-title">
+          <span class="badge">Proposed — Not Available for Purchase</span><h2 id="enterprise-title">Enterprise</h2>
+          <p class="price">Proposed custom pricing</p>
+          <p>Exploratory ideas for organization-wide needs.</p>
+          <ul><li>SSO and compliance capabilities</li><li>Centralized administration</li><li>Organization policies and audit</li><li>Enterprise support</li></ul>
+          <p class="muted">These features are not currently implemented or offered.</p>
+        </article>
+      </div>
+    </section>
+    <section aria-labelledby="principles-heading">
+      <h2 id="principles-heading">How Open-Core applies here</h2>
+      <p>Essential local container operations remain free. Any future paid edition should add maintained productivity or organization capabilities without requiring a cloud account for local use. No checkout, account, license enforcement, or subscription functionality exists today.</p>
+      <p>Prices are exploratory Indian-rupee planning ranges, not finalized offers. Licensing remains MIT as documented in the <a href="../../LICENSE">license</a>; any future commercial terms require legal review.</p>
+      <p>Read the <a href="../business-model.md">business model and feature boundaries</a>, the <a href="../../README.md">project README</a>, and the <a href="../ROADMAP.md">roadmap</a>.</p>
+    </section>
+  </main>
+  <footer><div class="wrap"><p>OxenDock is an independent open-source project. Editions and pricing above are proposals and do not constitute an offer to sell.</p></div></footer>
+</body>
+</html>
