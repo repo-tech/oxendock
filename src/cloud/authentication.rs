@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Registry authentication profiles with OS-backed secret storage.
 //!
 //! Profile metadata (registry URL, label, username) is stored in

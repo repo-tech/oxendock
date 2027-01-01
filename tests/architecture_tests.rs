@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Architecture boundary checks.
 //!
 //! Verifies that UI/state/command/event types are wired consistently and that

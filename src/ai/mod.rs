@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Oxen AI — built-in, optional AI workspace for Docker analysis and safe workflows.
 //!
 //! API keys are stored exclusively in the OS credential store via

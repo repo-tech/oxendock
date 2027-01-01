@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Command Palette (Ctrl+K) and Command Center workspace.
 //!
 //! Action-driven quick launcher over real OxenDock pages, live containers,

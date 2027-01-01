@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Oxen AI workspace — modular, Docker-aware AI assistant with OS credential
 //! storage and explicit confirmation for any proposed Docker action.
 

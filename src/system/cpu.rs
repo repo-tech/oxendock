@@ -1,3 +1,7 @@
+// Copyright © 2026-2027 OxenDock
+// Created by Himanshu Gupta (Repo-Tech).
+// All rights reserved except as permitted by the MIT License.
+
 //! Host CPU, memory, disk, and process metrics via sysinfo.
 //!
 //! Uses persistent `System` and `Disks` instances inside `SystemMonitor` so
