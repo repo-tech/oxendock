@@ -666,6 +666,7 @@ fn render_tab_logs(
         }
         if ui.small_button("Reconnect").clicked() {
             state.container_logs.clear();
+            state.log_manual_refresh_required = false;
             let _ = command_tx.try_send(Command::StreamLogs(active_id.to_string()));
         }
         if ui.small_button("Clear").clicked() {
@@ -678,7 +679,21 @@ fn render_tab_logs(
             ui.output_mut(|o| o.copied_text = text);
         }
         if state.log_streaming {
-            status_badge(ui, "LIVE", theme::ok_color());
+            status_badge(
+                ui,
+                if state.log_reconnecting {
+                    "Reconnecting log stream..."
+                } else {
+                    "LIVE"
+                },
+                if state.log_reconnecting {
+                    theme::muted_fg()
+                } else {
+                    theme::ok_color()
+                },
+            );
+        } else if state.log_manual_refresh_required {
+            status_badge(ui, "Stream stopped — click Reconnect", theme::error_color());
         }
     });
     ui.add_space(6.0);
@@ -690,6 +705,12 @@ fn render_tab_logs(
         .rounding(egui::Rounding::same(theme::RADIUS_SM))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
+            if state.container_logs.is_truncated() {
+                ui.colored_label(
+                    theme::muted_fg(),
+                    crate::docker::logs::LOG_TRUNCATION_BANNER,
+                );
+            }
             egui::ScrollArea::vertical()
                 .id_salt("container-logs-scroll")
                 .max_height(280.0)
